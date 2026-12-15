@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DEFAULT_CONFIG_PATH } from "../shared/contracts";
@@ -27,6 +27,7 @@ export interface ParsedMcpServer {
   description?: string;
   defaultEnabled: boolean;
   target: string;
+  raw: Record<string, unknown>;
 }
 
 export interface LoadedMcpConfig {
@@ -138,6 +139,7 @@ function parseServerEntry(name: string, raw: RawServer): ParsedMcpServer | undef
       ...(description ? { description } : {}),
       defaultEnabled,
       target: summarizeHttpTarget(rawUrl),
+      raw: { ...raw },
     };
   }
 
@@ -156,6 +158,7 @@ function parseServerEntry(name: string, raw: RawServer): ParsedMcpServer | undef
       ...(description ? { description } : {}),
       defaultEnabled,
       target: summarizeStdioTarget(command, args),
+      raw: { ...raw },
     };
   }
 
@@ -182,4 +185,45 @@ export function loadMcpConfig(configuredPath?: string): LoadedMcpConfig {
     if (parsed) servers.push(parsed);
   }
   return { configPath, configExists: true, servers };
+}
+
+/**
+ * Merges newly discovered external MCP servers into the canonical mcp.json file atomically,
+ * preserving all existing entries and top-level keys untouched.
+ */
+export function mergeServersIntoMcpConfig(
+  configuredPath: string | undefined,
+  additions: Record<string, Record<string, unknown>>,
+): { configPath: string; added: string[] } {
+  const configPath = resolveConfigPath(configuredPath);
+  const keys = Object.keys(additions);
+  if (keys.length === 0) return { configPath, added: [] };
+
+  const existing =
+    readJsonSafe<Record<string, unknown>>(configPath) ?? {};
+  const mapKey = existing["mcp-servers"] && !existing.mcpServers ? "mcp-servers" : "mcpServers";
+  const currentMap =
+    existing[mapKey] && typeof existing[mapKey] === "object" && !Array.isArray(existing[mapKey])
+      ? { ...(existing[mapKey] as Record<string, unknown>) }
+      : {};
+
+  const added: string[] = [];
+  for (const [name, entry] of Object.entries(additions)) {
+    if (!name || name === "paseo") continue;
+    if (Object.prototype.hasOwnProperty.call(currentMap, name)) continue;
+    currentMap[name] = entry;
+    added.push(name);
+  }
+
+  if (added.length === 0) return { configPath, added };
+
+  const nextDoc = {
+    ...existing,
+    [mapKey]: currentMap,
+  };
+  mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const tmp = `${configPath}.mcpsly.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(nextDoc, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  renameSync(tmp, configPath);
+  return { configPath, added };
 }

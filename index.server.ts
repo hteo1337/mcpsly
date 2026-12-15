@@ -8,13 +8,17 @@ type PaseoApi = PluginHookContext["paseo"];
 import { getListingAssets } from "./server/assets";
 import { inspectServerAuth, prepareLaunchServer } from "./server/auth";
 import { loadMcpConfig } from "./server/config";
+import { prepareSessionIsolation } from "./server/isolation";
 import { McpslyStateStore } from "./server/state";
+import { McpslySyncManager, type SyncRuntimeConfig } from "./server/sync";
 import {
   DEFAULT_CONFIG_PATH,
   getListingAssetsRpc,
   getSessionStateRpc,
+  getSyncStatusRpc,
   mcpslySettings,
   reloadSessionRpc,
+  runSyncRpc,
   type SessionStatePayload,
   setServersRpc,
   stateChangesSub,
@@ -30,24 +34,56 @@ interface CapabilitiesAwareRequest extends PluginSessionOpenRequest {
   };
 }
 
+interface RuntimeSettings extends SyncRuntimeConfig {
+  autoReload: boolean;
+}
+
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(mcpslySettings);
   const store = new McpslyStateStore();
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const removeSettingsSub = settings.subscribe(() => {
-    store.emit(null);
-  });
 
-  async function readRuntimeSettings(): Promise<{ configPath: string; autoReload: boolean }> {
+  async function readRuntimeSettings(): Promise<RuntimeSettings> {
     const state = await settings.read().catch(() => undefined);
     if (state?.status === "ready") {
       return {
         configPath: state.values.configPath || DEFAULT_CONFIG_PATH,
         autoReload: state.values.autoReload,
+        syncCliConfigs: state.values.syncCliConfigs ?? true,
+        disabledSyncPlatforms: Array.isArray(state.values.disabledSyncPlatforms)
+          ? state.values.disabledSyncPlatforms
+          : [],
       };
     }
-    return { configPath: DEFAULT_CONFIG_PATH, autoReload: true };
+    return {
+      configPath: DEFAULT_CONFIG_PATH,
+      autoReload: true,
+      syncCliConfigs: true,
+      disabledSyncPlatforms: [],
+    };
   }
+
+  const syncManager = new McpslySyncManager(store, readRuntimeSettings, () => {
+    store.emit(null);
+  });
+
+  // Initial sync & watcher setup on plugin startup (non-blocking).
+  void syncManager
+    .syncNow()
+    .then(() => syncManager.startWatchers())
+    .catch((err) => {
+      console.warn("[mcpsly] Initial CLI sync failed:", err);
+    });
+
+  const removeSettingsSub = settings.subscribe(() => {
+    store.emit(null);
+    void syncManager
+      .syncNow()
+      .then(() => syncManager.startWatchers())
+      .catch((err) => {
+        console.warn("[mcpsly] Settings-triggered CLI sync failed:", err);
+      });
+  });
 
   async function buildStatePayload(options: {
     agentId?: string;
@@ -160,12 +196,16 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive") return;
 
     const caps = (request as CapabilitiesAwareRequest).capabilities;
-    if (caps?.mcpServers === false) return;
+    // Pi advertises supportsMcpServers=false statically until startSessionWithMcp probes its extension.
+    if (caps?.mcpServers === false && request.provider !== "pi") return;
     if (SKIPPED_PROVIDERS.has(request.provider)) return;
 
     const runtime = await readRuntimeSettings();
     const loaded = loadMcpConfig(runtime.configPath);
     if (!loaded.configExists || loaded.servers.length === 0) return;
+
+    const enabledPlatforms = syncManager.getEnabledPlatforms(runtime);
+    const isolation = prepareSessionIsolation(request, enabledPlatforms);
 
     const sessionMap = store.ensureSessionSnapshot(
       request.agentId,
@@ -204,13 +244,23 @@ export default function contribute(server: PluginServerContext) {
 
     store.markApplied(request.agentId, appliedMap);
 
-    if (Object.keys(injected).length === 0) return;
+    const hasInjected = Object.keys(injected).length > 0;
+    const hasIsolationEnv = Boolean(isolation.env && Object.keys(isolation.env).length > 0);
+    const hasIsolationWrap = Boolean(isolation.wrap && !request.wrap);
+    if (!hasInjected && !hasIsolationEnv && !hasIsolationWrap) return;
+
     return {
       ...request,
-      mcpServers: {
-        ...request.mcpServers,
-        ...injected,
-      },
+      ...(hasIsolationEnv ? { env: { ...request.env, ...isolation.env } } : {}),
+      ...(hasIsolationWrap ? { wrap: isolation.wrap } : {}),
+      ...(hasInjected
+        ? {
+            mcpServers: {
+              ...request.mcpServers,
+              ...injected,
+            },
+          }
+        : {}),
     };
   });
 
@@ -254,12 +304,26 @@ export default function contribute(server: PluginServerContext) {
     }
 
     store.applyDefaultUpdates(updates, loaded.servers);
+    await syncManager.syncNow().catch((err) => {
+      console.warn("[mcpsly] Sync after default toggle failed:", err);
+    });
     return buildStatePayload({});
   });
 
   server.handle(reloadSessionRpc, async ({ agentId, force }, { paseo }) => {
     await applySessionReload(paseo, agentId, Boolean(force));
     return buildStatePayload({ agentId });
+  });
+
+  server.handle(getSyncStatusRpc, async () => {
+    return syncManager.getStatus();
+  });
+
+  server.handle(runSyncRpc, async () => {
+    const result = await syncManager.syncNow();
+    await syncManager.startWatchers();
+    store.emit(null);
+    return result;
   });
 
   server.handle(getListingAssetsRpc, async () => {
@@ -280,6 +344,7 @@ export default function contribute(server: PluginServerContext) {
       clearTimeout(timer);
     }
     debounceTimers.clear();
+    syncManager.stopWatchers();
     removeSettingsSub();
     removeOpenHook();
     removeTurnAfterHook();

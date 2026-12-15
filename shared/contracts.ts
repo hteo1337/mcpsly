@@ -10,8 +10,43 @@ export const mcpslySettings = defineSettings({
   schema: z.object({
     configPath: z.string().default(DEFAULT_CONFIG_PATH),
     autoReload: z.boolean().default(true),
+    syncCliConfigs: z.boolean().default(true),
+    disabledSyncPlatforms: z.array(z.string()).default([]),
   }),
 });
+
+export const SYNC_PLATFORM_IDS = [
+  "pi",
+  "antigravity",
+  "codex",
+  "opencode",
+  "claude",
+  "paseo-bots",
+] as const;
+
+export const SyncPlatformIdSchema = z.enum(SYNC_PLATFORM_IDS);
+export type SyncPlatformId = z.infer<typeof SyncPlatformIdSchema>;
+
+export const PlatformSyncInfoSchema = z.object({
+  id: SyncPlatformIdSchema,
+  label: z.string(),
+  configPath: z.string(),
+  installed: z.boolean(),
+  enabled: z.boolean(),
+  mode: z.enum(["bidirectional", "import_and_hook"]),
+  syncedCount: z.number(),
+  lastError: z.string().nullable(),
+});
+
+export const SyncSummarySchema = z.object({
+  enabled: z.boolean(),
+  lastSyncAt: z.string().nullable(),
+  importedCount: z.number(),
+  platforms: z.array(PlatformSyncInfoSchema),
+});
+
+export type PlatformSyncInfo = z.infer<typeof PlatformSyncInfoSchema>;
+export type SyncSummary = z.infer<typeof SyncSummarySchema>;
 
 export const McpTransportSchema = z.enum(["http", "sse", "stdio"]);
 export const McpAuthKindSchema = z.enum(["none", "headers", "command", "oauth", "provider"]);
@@ -100,6 +135,18 @@ export const getListingAssetsRpc = defineRpc({
     version: z.string(),
     description: z.string(),
   }),
+});
+
+export const getSyncStatusRpc = defineRpc({
+  name: "mcpsly.sync.status",
+  input: z.object({}),
+  output: SyncSummarySchema,
+});
+
+export const runSyncRpc = defineRpc({
+  name: "mcpsly.sync.run",
+  input: z.object({}),
+  output: SyncSummarySchema,
 });
 
 export const stateChangesSub = defineSubscription({

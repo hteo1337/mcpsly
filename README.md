@@ -1,32 +1,34 @@
 # MCPsly
 
-One shared MCP server catalog and a per-session switch pill for every [Paseo](https://paseo.sh) agent, subagent, and Bot — across Desktop, Web, iOS, and Android.
+One shared MCP server catalog, bidirectional CLI/Bot sync, and a per-session switch pill for every [Paseo](https://paseo.sh) agent, subagent, Bot, and standalone terminal CLI — across Desktop, Web, iOS, and Android.
 
 ![MCPsly Hero](assets/hero.png)
 
 ## Features
 
-- **Single source of truth for every agent & Bot:** Reads `~/.agents/mcps/mcp.json` (configurable in Settings or via `MCPSLY_CONFIG`) and injects enabled MCP servers into Antigravity, Pi, Codex, Claude Code, OpenCode, GitHub Copilot, OMP, ACP providers, subagents, and Paseo Bots via `agent.open.before`.
+- **Single source of truth everywhere:** Reads `~/.agents/mcps/mcp.json` (configurable in Settings or via `MCPSLY_CONFIG`) and delivers enabled MCP servers to Antigravity, Pi, OpenCode, Codex, Claude Code, GitHub Copilot, OMP, ACP providers, subagents, Paseo Bots, and standalone terminal CLIs.
+- **Bidirectional CLI & Bot synchronization:** Keeps `~/.pi/agent/mcp.json`, `~/.config/opencode/opencode.json` (v2 `mcp.servers`), `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml` (`# mcpsly:start ... # mcpsly:end`), and `~/.claude.json` in sync with your General Settings defaults. Adding an MCP to any supported CLI or Paseo Bot automatically imports it into `mcp.json` and syncs it everywhere.
+- **Paseo per-session isolation:** Paseo sessions use lightweight symlinked shadow config directories (`PI_CODING_AGENT_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`, and `--gemini-dir` for Antigravity) so standalone terminal CLIs keep all General Settings MCPs while toggling an MCP off inside Paseo genuinely disables it for that session.
 - **In-session & pre-send `MCPsly` composer pill (session-only):** Toggle any MCP server on or off right above the composer for **this session only** — before sending the first message in a new conversation (right beside **Import session** and on the New Workspace screen) as well as in any active session, with batch-debounced live reload when idle and automatic apply after busy turns.
-- **General defaults in Settings:** Future sessions and Paseo Bots always start from your general defaults in **Settings → Plugins → MCPsly** (also one click away via the **Settings** button inside the **MCPsly** pill).
-- **Desktop, Web, iOS & Android:** 100% React Native & Paseo UI components — anchored popover on Desktop/Web, native bottom sheet on iOS/Android, with search filtering, batch `All on` / `All off`, and real-time cross-device sync.
-- **Automatic credential resolution & OAuth refresh:** Supports `!` shell command headers (e.g. `!echo Bearer $(gh auth token)`), `${ENV_VAR}` expansion, OAuth refresh with atomic write-back to `~/.pi/agent/mcp-auth.json`, and `auth.provider` lookups from `~/.pi/agent/auth.json`.
+- **Desktop, Web, iOS & Android:** 100% React Native & Paseo UI components — anchored popover on Desktop/Web, native bottom sheet on iOS/Android, with search filtering, batch `All on` / `All off`, per-platform sync controls, and real-time cross-device sync.
+- **Automatic credential resolution & standalone auth bridge:** Supports `!` shell command headers (e.g. `!echo Bearer $(gh auth token)`), `${ENV_VAR}` expansion, OAuth refresh with atomic `0600` write-back to `~/.pi/agent/mcp-auth.json`, and `auth.provider` lookups from `~/.pi/agent/auth.json` — both inside Paseo and in standalone CLIs via MCPsly's bundled zero-dependency `mcp-bridge.mjs`.
 - **Slash command & Command Center:** Run `/mcpsly [on|off|toggle <name> | all on|off | reload]` or open **MCPsly: Manage shared MCP servers** from `Cmd+K` / `Ctrl+K`.
 
 ![Desktop Popover and Mobile Bottom Sheet](assets/popover.png)
 
 ![One Shared Config for Every Agent and Bot](assets/providers.png)
 
-## Supported Providers
+## Supported Platforms
 
-| Provider | Delivery | HTTP & Stdio | Per-Session Switches |
-| --- | --- | --- | --- |
-| **Antigravity** | ACP `mcpServers` | Yes | Yes |
-| **Pi** | Paseo Pi extension (`registerMcpServer`) | Yes | Yes |
-| **Codex** | Per-session `mcp_servers` | Yes | Yes |
-| **Claude Code** | Native `mcpServers` | Yes | Yes |
-| **OpenCode / Copilot / OMP / ACP** | Paseo `agent.open.before` | Yes | Yes |
-| **Paseo Bots & Subagents** | Inherited via `agent.open.before` | Yes | Yes |
+| Platform | Paseo Session Delivery | Standalone CLI Sync | Bidirectional Import | Per-Session Isolation |
+| --- | --- | --- | --- | --- |
+| **Antigravity (`agy`)** | ACP `mcpServers` | `~/.gemini/config/mcp_config.json` | Yes | `--gemini-dir` shadow |
+| **Pi (`pi`)** | Paseo Pi extension | `~/.pi/agent/mcp.json` | Yes | `PI_CODING_AGENT_DIR` shadow |
+| **OpenCode (`opencode`)** | Paseo v2 `SessionMcp` | `~/.config/opencode/opencode.json` (`mcp.servers`) | Yes | `OPENCODE_CONFIG_DIR` + dedicated wrap |
+| **Codex (`codex`)** | Per-session `mcp_servers` | `~/.codex/config.toml` (`# mcpsly:start..end`) | Yes | `CODEX_HOME` shadow |
+| **Claude Code (`claude`)** | Native `mcpServers` | `~/.claude.json` (`mcpServers`) | Yes | `CLAUDE_CONFIG_DIR` shadow |
+| **Paseo Bots & Subagents** | Inherited via `agent.open.before` | Automatic via Paseo hook | Yes (`assistants.json`) | Per-session switches |
+| **Copilot / OMP / ACP** | Paseo `agent.open.before` | — | — | Per-session switches |
 
 ## Requirements
 
@@ -35,7 +37,7 @@ One shared MCP server catalog and a per-session switch pill for every [Paseo](ht
 
 ## Configuration
 
-Define your MCP servers in `~/.agents/mcps/mcp.json` (or configure another path in **Settings → Plugins → MCPsly**):
+Define your MCP servers in `~/.agents/mcps/mcp.json` (or add a server via any synced CLI or Paseo Bot and let MCPsly import it automatically):
 
 ```json
 {
@@ -54,8 +56,6 @@ Define your MCP servers in `~/.agents/mcps/mcp.json` (or configure another path 
 }
 ```
 
-> **Tip:** To ensure MCPsly is the single source of truth (so turning a switch off truly disables that server), clear or remove duplicate entries from provider-specific files like `~/.pi/agent/mcp.json` or `~/.gemini/config/mcp_config.json`.
-
 ## Installation
 
 Install directly from GitHub:
@@ -64,7 +64,7 @@ Install directly from GitHub:
 paseo plugin add git:iolmoapp/mcpsly
 ```
 
-Or once approved in the Paseo plugin marketplace:
+Or from the Paseo plugin marketplace:
 
 ```bash
 paseo plugin add iolmoapp/mcpsly

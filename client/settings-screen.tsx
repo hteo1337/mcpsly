@@ -20,20 +20,23 @@ import {
   DEFAULT_CONFIG_PATH,
   getListingAssetsRpc,
   getSessionStateRpc,
+  getSyncStatusRpc,
   mcpslySettings,
+  runSyncRpc,
   setServersRpc,
   stateChangesSub,
+  type SyncPlatformId,
 } from "../shared/contracts";
 import { setMcpslyIconUri } from "./draft-pill";
 import { setCachedTheme } from "./theme-store";
 
 const PROVIDER_BADGES = [
-  { label: "Antigravity", detail: "HTTP & stdio over ACP" },
-  { label: "Pi", detail: "Registered via Paseo extension" },
-  { label: "Codex", detail: "Per-session MCP config" },
-  { label: "Claude Code", detail: "Full HTTP & stdio MCPs" },
-  { label: "OpenCode / Copilot / ACP", detail: "Universal hook delivery" },
-  { label: "Paseo Bots", detail: "Inherited on every Bot run" },
+  { label: "Antigravity", detail: "Paseo ACP + agy CLI sync" },
+  { label: "Pi", detail: "Paseo session + pi CLI sync" },
+  { label: "OpenCode", detail: "Paseo v2 + opencode CLI sync" },
+  { label: "Codex", detail: "Paseo session + codex CLI sync" },
+  { label: "Claude Code", detail: "Paseo session + claude CLI sync" },
+  { label: "Paseo Bots", detail: "Bidirectional import & hook delivery" },
 ] as const;
 
 export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
@@ -45,6 +48,8 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const fetchState = useRpc(getSessionStateRpc);
   const updateServers = useRpc(setServersRpc);
   const fetchAssets = useRpc(getListingAssetsRpc);
+  const fetchSyncStatus = useRpc(getSyncStatusRpc);
+  const triggerSync = useRpc(runSyncRpc);
   const toast = useToast();
 
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -65,6 +70,12 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
     staleTime: 0,
   });
 
+  const syncQuery = useQuery({
+    queryKey: ["mcpsly", "sync"],
+    queryFn: () => fetchSyncStatus({}),
+    staleTime: 0,
+  });
+
   const assetsQuery = useQuery({
     queryKey: ["mcpsly", "listing-assets"],
     queryFn: () => fetchAssets({}),
@@ -80,6 +91,7 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const subInput = useMemo(() => ({}), []);
   const handleSubEvent = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["mcpsly", "global"] });
+    void queryClient.invalidateQueries({ queryKey: ["mcpsly", "sync"] });
   }, [queryClient]);
 
   useSubscription(stateChangesSub, subInput, handleSubEvent);
@@ -88,9 +100,27 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
     mutationFn: (updates: Record<string, boolean>) => updateServers({ updates }),
     onSuccess: (nextData) => {
       queryClient.setQueryData(["mcpsly", "global"], nextData);
+      void queryClient.invalidateQueries({ queryKey: ["mcpsly", "sync"] });
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : "Failed to update default");
+    },
+  });
+
+  const syncNowMutation = useMutation({
+    mutationFn: () => triggerSync({}),
+    onSuccess: (summary) => {
+      queryClient.setQueryData(["mcpsly", "sync"], summary);
+      void queryClient.invalidateQueries({ queryKey: ["mcpsly", "global"] });
+      const activeCount = summary.platforms.filter((p) => p.installed && p.enabled).length;
+      const importedNote =
+        summary.importedCount > 0 ? ` · imported ${summary.importedCount} new` : "";
+      toast.show(`Synced ${activeCount} platform${activeCount === 1 ? "" : "s"}${importedNote}`, {
+        variant: "success",
+      });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "Failed to sync platforms");
     },
   });
 
@@ -101,12 +131,35 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
     if (ok) {
       toast.show("Saved MCP config path", { variant: "success" });
       void queryClient.invalidateQueries({ queryKey: ["mcpsly", "global"] });
+      void queryClient.invalidateQueries({ queryKey: ["mcpsly", "sync"] });
     }
   };
 
   const toggleAutoReload = async (next: boolean) => {
     if (!settingsValues || !settingsRevision) return;
     await settings.save({ ...settingsValues, autoReload: next }, settingsRevision);
+  };
+
+  const toggleSyncCliConfigs = async (next: boolean) => {
+    if (!settingsValues || !settingsRevision) return;
+    const ok = await settings.save({ ...settingsValues, syncCliConfigs: next }, settingsRevision);
+    if (ok) {
+      void queryClient.invalidateQueries({ queryKey: ["mcpsly", "sync"] });
+    }
+  };
+
+  const togglePlatformSync = async (platformId: SyncPlatformId, next: boolean) => {
+    if (!settingsValues || !settingsRevision) return;
+    const current = new Set(settingsValues.disabledSyncPlatforms ?? []);
+    if (next) current.delete(platformId);
+    else current.add(platformId);
+    const ok = await settings.save(
+      { ...settingsValues, disabledSyncPlatforms: [...current] },
+      settingsRevision,
+    );
+    if (ok) {
+      void queryClient.invalidateQueries({ queryKey: ["mcpsly", "sync"] });
+    }
   };
 
   const servers = stateQuery.data?.servers ?? [];
@@ -320,6 +373,68 @@ export function McpslySettingsScreen({ theme, layout }: PluginSurfaceProps) {
             onValueChange={(next) => void toggleAutoReload(next)}
             disabled={settings.status !== "ready" || settings.saving}
           />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Cross-platform CLI & Bot sync"
+        trailing={
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sync MCP servers across all platforms now"
+            disabled={syncNowMutation.isPending || !(settingsValues?.syncCliConfigs ?? true)}
+            onPress={() => syncNowMutation.mutate()}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              {
+                opacity:
+                  syncNowMutation.isPending || !(settingsValues?.syncCliConfigs ?? true)
+                    ? 0.45
+                    : pressed
+                      ? 0.75
+                      : 1,
+              },
+            ]}
+          >
+            <Text style={styles.actionBtnText}>
+              {syncNowMutation.isPending ? "Syncing..." : "Sync now"}
+            </Text>
+          </Pressable>
+        }
+      >
+        <SettingsCard>
+          <SettingsSwitch
+            label="Bidirectional sync across terminal CLIs & Bots"
+            hint="Keeps standalone Pi, OpenCode, Antigravity, Codex, and Claude Code CLIs in sync with General Settings defaults, and imports any MCP added in any CLI or Paseo Bot while isolating per-session Paseo switches."
+            value={settingsValues?.syncCliConfigs ?? true}
+            onValueChange={(next) => void toggleSyncCliConfigs(next)}
+            disabled={settings.status !== "ready" || settings.saving}
+          />
+          {(syncQuery.data?.platforms ?? []).map((platform) => {
+            const statusText = platform.lastError
+              ? `Error: ${platform.lastError}`
+              : !platform.installed
+                ? `Not detected · ${platform.configPath}`
+                : !platform.enabled
+                  ? `Paused · ${platform.configPath}`
+                  : platform.mode === "import_and_hook"
+                    ? `${platform.syncedCount} via Paseo hook · auto-imports new Bot MCPs`
+                    : `${platform.syncedCount} synced · ${platform.configPath}`;
+            return (
+              <SettingsSwitch
+                key={platform.id}
+                label={platform.label}
+                hint={statusText}
+                value={platform.enabled}
+                onValueChange={(next) => void togglePlatformSync(platform.id, next)}
+                disabled={
+                  settings.status !== "ready" ||
+                  settings.saving ||
+                  !(settingsValues?.syncCliConfigs ?? true)
+                }
+              />
+            );
+          })}
         </SettingsCard>
       </SettingsSection>
 

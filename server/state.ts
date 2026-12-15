@@ -6,10 +6,17 @@ import type { ParsedMcpServer } from "./config";
 
 export const NEW_WORKSPACE_DRAFT_KEY = "__new_workspace__";
 
+export interface SyncLedger {
+  knownServers: string[];
+  exportedByPlatform: Record<string, string[]>;
+  lastSyncAt: string | null;
+}
+
 interface PersistedState {
   version: 1;
   defaults: Record<string, boolean>;
   sessions: Record<string, Record<string, boolean>>;
+  sync?: SyncLedger;
 }
 
 function stateFilePath(): string {
@@ -64,7 +71,23 @@ export class McpslyStateStore {
           sessions[agentId] = clean;
         }
       }
-      this.data = { version: 1, defaults, sessions };
+      let sync: SyncLedger | undefined;
+      if (parsed.sync && typeof parsed.sync === "object") {
+        const knownServers = Array.isArray(parsed.sync.knownServers)
+          ? parsed.sync.knownServers.filter((s): s is string => typeof s === "string")
+          : [];
+        const exportedByPlatform: Record<string, string[]> = {};
+        if (parsed.sync.exportedByPlatform && typeof parsed.sync.exportedByPlatform === "object") {
+          for (const [k, v] of Object.entries(parsed.sync.exportedByPlatform)) {
+            if (Array.isArray(v)) {
+              exportedByPlatform[k] = v.filter((s): s is string => typeof s === "string");
+            }
+          }
+        }
+        const lastSyncAt = typeof parsed.sync.lastSyncAt === "string" ? parsed.sync.lastSyncAt : null;
+        sync = { knownServers, exportedByPlatform, lastSyncAt };
+      }
+      this.data = { version: 1, defaults, sessions, ...(sync ? { sync } : {}) };
     } catch {
       this.data = { version: 1, defaults: {}, sessions: {} };
     }
@@ -294,6 +317,34 @@ export class McpslyStateStore {
     if (!applied) return "idle";
     if (mapsEqual(applied, desiredMap)) return "synced";
     return "pending_apply";
+  }
+
+  getSyncLedger(): SyncLedger {
+    return {
+      knownServers: [...(this.data.sync?.knownServers ?? [])],
+      exportedByPlatform: Object.fromEntries(
+        Object.entries(this.data.sync?.exportedByPlatform ?? {}).map(([k, v]) => [k, [...v]]),
+      ),
+      lastSyncAt: this.data.sync?.lastSyncAt ?? null,
+    };
+  }
+
+  updateSyncLedger(next: SyncLedger): void {
+    const prev = this.data.sync;
+    const same =
+      prev &&
+      prev.lastSyncAt === next.lastSyncAt &&
+      JSON.stringify(prev.knownServers) === JSON.stringify(next.knownServers) &&
+      JSON.stringify(prev.exportedByPlatform) === JSON.stringify(next.exportedByPlatform);
+    if (same) return;
+    this.data.sync = {
+      knownServers: [...next.knownServers],
+      exportedByPlatform: Object.fromEntries(
+        Object.entries(next.exportedByPlatform).map(([k, v]) => [k, [...v]]),
+      ),
+      lastSyncAt: next.lastSyncAt,
+    };
+    this.save();
   }
 
   removeSession(agentId: string): void {

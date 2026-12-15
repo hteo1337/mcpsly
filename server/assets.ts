@@ -76,9 +76,9 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       iconUri: null,
       media: [],
       overview: "",
-      version: "1.2.0",
+      version: "1.3.0",
       description:
-        "Single source of truth for shared MCP servers across every Paseo agent and Bot, with per-session switches and global defaults in Settings.",
+        "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code), with bidirectional sync and per-session switches.",
     };
   }
 

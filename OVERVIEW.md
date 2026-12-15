@@ -1,40 +1,54 @@
-MCPsly gives every Paseo agent, subagent, and Bot one shared MCP server catalog and a per-session switch menu right above the composer.
+MCPsly gives every Paseo agent, subagent, Bot, and standalone terminal CLI one shared MCP server catalog — with bidirectional synchronization across platforms and a per-session switch menu right above the Paseo composer.
 
-Maintain your MCP servers once in `~/.agents/mcps/mcp.json` (or any path configured in Settings) instead of duplicating configs across Antigravity, Pi, Codex, Claude Code, OpenCode, Copilot, ACP providers, and Paseo Bots.
+Maintain your MCP servers once in `~/.agents/mcps/mcp.json` (or add a server from any CLI or Paseo Bot) and keep Antigravity, Pi, OpenCode, Codex, Claude Code, Copilot, ACP providers, and Paseo Bots synchronized automatically.
 
 ## Per-session switches and general defaults
 
-Click or tap the **MCPsly** pill above the composer on Desktop, Web, iOS, or Android to enable or disable any MCP server for the current session only — both in brand-new draft conversations (before sending the first message, right beside **Import session** and on the New Workspace screen) and in active sessions.
+Click or tap the **MCPsly** pill above the composer on Desktop, Web, iOS, or Android to enable or disable any MCP server for the current Paseo session only — both in brand-new draft conversations (before sending the first message, right beside **Import session** and on the New Workspace screen) and in active sessions.
 
-- Changes in the **MCPsly** pill apply only to the current session (never overwriting your general defaults).
+- Changes in the **MCPsly** pill apply only to the current session (never overwriting your general defaults or standalone CLI configs).
 - In a new draft conversation, your switches apply once when your first message creates that session.
 - In an active session, changes apply immediately when idle (batch-debounced so flipping several switches triggers one clean reload). If a turn is running, MCPsly waits and applies automatically as soon as the turn finishes, or immediately if you tap **Apply now**.
-- Future sessions and Paseo Bots always inherit the general defaults configured in **Settings → Plugins → MCPsly** (also reachable directly via the **Settings** button inside the **MCPsly** pill).
+- Future sessions, Paseo Bots, and standalone terminal CLIs inherit the general defaults configured in **Settings → Plugins → MCPsly** (also reachable directly via the **Settings** button inside the **MCPsly** pill).
 - On Desktop and Web the pill opens an anchored popover; on iOS and Android it opens a native bottom sheet. Live changes sync across connected devices automatically.
 - Use `/mcpsly [on|off|toggle <name> | all on|off | reload]` or the **MCPsly: Manage shared MCP servers** Command Center action for keyboard control.
 
-## Credential resolution
+## Bidirectional CLI & Bot sync (with OpenCode support)
 
-MCPsly resolves credentials per HTTP or SSE server at session open and reload time:
+When **Bidirectional sync across terminal CLIs & Bots** is enabled in **Settings → Plugins → MCPsly** (on by default, with per-platform switches and a **Sync now** button):
 
-- Header values starting with `!` run through `/bin/sh -c` (for example `!echo Bearer $(gh auth token)`), and `${ENV_VAR}` placeholders expand from the daemon environment.
+- **Standalone CLI parity:** MCPsly mirrors your General Settings enabled servers to every detected terminal CLI config:
+  - **Pi CLI** (`~/.pi/agent/mcp.json`) — native HTTP, `!` command headers, OAuth, provider tokens, and stdio.
+  - **OpenCode** (`~/.config/opencode/opencode.json` under `mcp.servers`) — native remote/local servers plus automatic auth bridging for OAuth/`!` headers.
+  - **Antigravity CLI** (`~/.gemini/config/mcp_config.json`) — native HTTP/stdio plus automatic auth bridging.
+  - **Codex CLI** (`~/.codex/config.toml`) — clean `# mcpsly:start ... # mcpsly:end` block preserving every other TOML section verbatim.
+  - **Claude Code CLI** (`~/.claude.json` root `mcpServers`) — preserves all other keys in `~/.claude.json`.
+- **Add once, sync everywhere:** File watchers detect any new MCP server added via `pi`, `opencode mcp add --global`, `agy mcp add`, `codex mcp add`, `claude mcp add`, or a Paseo Bot's private MCP settings (`personal-assistants`), merge it into `~/.agents/mcps/mcp.json`, and propagate it to every other enabled platform automatically.
+- **Paseo per-session isolation:** Paseo sessions launched for synced providers run with lightweight symlinked shadow config directories under `$PASEO_HOME/plugin-data/mcpsly/shadow/` (using `PI_CODING_AGENT_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`, and `--gemini-dir` via a pass-through launcher for Antigravity, plus a dedicated OpenCode launch when unwrapped). Global CLI files never duplicate servers or re-enable servers you switched off in a Paseo session.
+
+## Credential resolution & standalone auth bridge
+
+MCPsly resolves credentials per HTTP or SSE server at session open, reload, and standalone CLI call time:
+
+- Header values starting with `!` run through `/bin/sh -c` (for example `!echo Bearer $(gh auth token)`), and `${ENV_VAR}` placeholders expand from the environment.
 - Remote OAuth servers look up stored tokens in `~/.pi/agent/mcp-auth.json` (keyed per server name and URL so personal and work accounts stay separate), refresh expiring tokens automatically, and persist refreshed tokens back to disk with `0600` permissions.
 - Servers specifying `auth.provider` read their access token from `~/.pi/agent/auth.json`.
+- For standalone CLIs that do not natively execute `!` command headers or refresh Pi OAuth tokens (OpenCode, Antigravity, Codex, Claude Code), MCPsly materializes a zero-dependency Node stdio-to-Streamable-HTTP bridge at `$PASEO_HOME/plugin-data/mcpsly/bin/mcp-bridge.mjs` and references it automatically.
 
 ## Setup
 
 Requires Paseo 0.20.3 or later on both daemon and app, and works on macOS, Linux, Windows, Web, iOS, and Android.
 
-1. Place your server definitions under `mcpServers` in `~/.agents/mcps/mcp.json` (standard Pi/Claude MCP JSON shape with `url` or `command`/`args`), or set a custom file path in **Settings → Plugins → MCPsly** (or via `MCPSLY_CONFIG`).
-2. Remove or disable duplicate server entries in provider-specific files (such as `~/.pi/agent/mcp.json` or `~/.gemini/config/mcp_config.json`) so providers do not load servers outside MCPsly's switches.
-3. Configure default servers for new sessions in **Settings → Plugins → MCPsly**, and override any server per session from the **MCPsly** composer pill.
+1. Place your server definitions under `mcpServers` in `~/.agents/mcps/mcp.json` (or let MCPsly import existing servers automatically from your installed CLIs or Paseo Bots), or set a custom file path in **Settings → Plugins → MCPsly** (or via `MCPSLY_CONFIG`).
+2. Configure default servers and per-platform CLI sync toggles in **Settings → Plugins → MCPsly**.
+3. Override any server per Paseo session from the **MCPsly** composer pill — standalone terminal CLIs continue using your General Settings defaults.
 
 ## Data, permissions, and limits
 
-MCPsly runs locally on the daemon host with zero external runtime dependencies. It reads your configured `mcp.json`, optionally reads and updates OAuth tokens in `$PI_CODING_AGENT_DIR` (`~/.pi/agent/mcp-auth.json` and `auth.json`), executes `!` shell header expressions declared in your `mcp.json`, and stores per-session overrides and general defaults locally in `$PASEO_HOME/plugin-data/mcpsly/state.json`.
+MCPsly runs locally on the daemon host with zero external runtime dependencies. It reads and writes your configured `mcp.json`, watches and updates enabled CLI config files (`~/.pi/agent/mcp.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, `~/.claude.json`) with `0600` permissions, reads `$PASEO_HOME/plugin-data/personal-assistants/assistants.json` to import new enabled Bot MCP servers, reads and updates OAuth tokens in `$PI_CODING_AGENT_DIR` (`~/.pi/agent/mcp-auth.json` and `auth.json`), executes `!` shell header expressions declared in your `mcp.json`, and stores state, helper scripts, and shadow directories locally under `$PASEO_HOME/plugin-data/mcpsly/`.
 
-MCPsly sends outbound HTTP requests only to OAuth token endpoints defined in your stored OAuth discovery metadata (or `https://oauth2.googleapis.com/token` for Google MCP servers) when refreshing expiring tokens. Tool calls and prompts travel to the MCP servers and model providers you enable.
+MCPsly sends outbound HTTP requests only to OAuth token endpoints defined in your stored OAuth discovery metadata (or `https://oauth2.googleapis.com/token` for Google MCP servers) when refreshing expiring tokens, plus the MCP server URLs configured in your `mcp.json` when using the standalone stdio-to-HTTP bridge.
 
-Providers that report `capabilities.mcpServers: false` and history-only session opens are left unchanged. On Pi, MCP server names must contain only letters, digits, `_`, and `-`.
+Providers that report `capabilities.mcpServers: false` and history-only session opens are left unchanged. If another plugin already supplies a launch `wrap`, MCPsly leaves that `wrap` intact. On Pi, MCP server names must contain only letters, digits, `_`, and `-`.
 
 On draft conversations (before the first message is sent), the New Workspace screen, and local plugin tiles in **Settings → Plugins**, MCPsly wraps the shared `react/jsx-runtime` defensively to display the matching **MCPsly** pill and logo. If a future Paseo release changes those internals, the pill continues working on all active sessions alongside `/mcpsly` and Settings.
