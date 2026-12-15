@@ -5,6 +5,7 @@
   "icon": "assets/icon.png",
   "media": [
     "assets/hero.png",
+    "assets/cli-sync.png",
     "assets/popover.png",
     "assets/providers.png"
   ],

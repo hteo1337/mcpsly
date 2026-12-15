@@ -76,16 +76,17 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       iconUri: null,
       media: [],
       overview: "",
-      version: "1.3.0",
+      version: "1.3.1",
       description:
         "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code), with bidirectional sync and per-session switches.",
     };
   }
 
-  const [iconUri, heroUri, popoverUri, providersUri, overview, manifestRaw, pkgRaw] =
+  const [iconUri, heroUri, cliSyncUri, popoverUri, providersUri, overview, manifestRaw, pkgRaw] =
     await Promise.all([
       readPngDataUri(path.join(root, "assets", "icon.png")),
       readPngDataUri(path.join(root, "assets", "hero.png")),
+      readPngDataUri(path.join(root, "assets", "cli-sync.png")),
       readPngDataUri(path.join(root, "assets", "popover.png")),
       readPngDataUri(path.join(root, "assets", "providers.png")),
       readFile(path.join(root, "OVERVIEW.md"), "utf8").catch(() => ""),
@@ -102,8 +103,17 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
       id: "hero",
       title: "Per-Session Pill",
       caption:
-        "Toggle any MCP server right above the composer for this session only — future sessions start clean from General Settings defaults.",
+        "Toggle any MCP server right above the composer for this session only — new sessions, Bots, and standalone CLIs stay clean from General Settings defaults.",
       uri: heroUri,
+    });
+  }
+  if (cliSyncUri) {
+    media.push({
+      id: "cli-sync",
+      title: "CLI & Bot Sync",
+      caption:
+        "Keep Pi, OpenCode, Antigravity, Codex, Claude Code CLIs, and Paseo Bots in bidirectional sync while shadow dirs isolate per-session Paseo switches.",
+      uri: cliSyncUri,
     });
   }
   if (popoverUri) {
@@ -118,9 +128,9 @@ export async function getListingAssets(): Promise<ListingAssetsPayload> {
   if (providersUri) {
     media.push({
       id: "providers",
-      title: "One Config, Every Agent",
+      title: "Every Agent & CLI",
       caption:
-        "One shared mcp.json feeds Antigravity, Pi, Codex, Claude Code, OpenCode, Copilot, ACP agents, and Paseo Bots with automatic OAuth refresh.",
+        "One shared mcp.json feeds Paseo sessions and standalone CLIs across Antigravity, Pi, OpenCode, Codex, Claude Code, ACP providers, and Paseo Bots.",
       uri: providersUri,
     });
   }

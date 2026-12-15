@@ -14,9 +14,11 @@ One shared MCP server catalog, bidirectional CLI/Bot sync, and a per-session swi
 - **Automatic credential resolution & standalone auth bridge:** Supports `!` shell command headers (e.g. `!echo Bearer $(gh auth token)`), `${ENV_VAR}` expansion, OAuth refresh with atomic `0600` write-back to `~/.pi/agent/mcp-auth.json`, and `auth.provider` lookups from `~/.pi/agent/auth.json` — both inside Paseo and in standalone CLIs via MCPsly's bundled zero-dependency `mcp-bridge.mjs`.
 - **Slash command & Command Center:** Run `/mcpsly [on|off|toggle <name> | all on|off | reload]` or open **MCPsly: Manage shared MCP servers** from `Cmd+K` / `Ctrl+K`.
 
+![Terminal CLI Parity and Bidirectional Sync](assets/cli-sync.png)
+
 ![Desktop Popover and Mobile Bottom Sheet](assets/popover.png)
 
-![One Shared Config for Every Agent and Bot](assets/providers.png)
+![One Shared Config for Every Agent, CLI, and Bot](assets/providers.png)
 
 ## Supported Platforms
 
