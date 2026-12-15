@@ -19,10 +19,13 @@ import {
 } from "../shared/contracts";
 import { inspectServerAuth } from "./auth";
 import {
+  addServerToMcpConfig,
+  type CreateMcpServerInput,
   loadMcpConfig,
   mergeServersIntoMcpConfig,
   type ParsedMcpServer,
   readJsonSafe,
+  removeServerFromMcpConfig,
   resolveConfigPath,
 } from "./config";
 import {
@@ -35,6 +38,7 @@ import type { McpslyStateStore } from "./state";
 import {
   type CodexRenderServer,
   parseCodexMcpServers,
+  removeCodexMcpServer,
   replaceCodexManagedBlock,
 } from "./toml";
 
@@ -610,6 +614,7 @@ export class McpslySyncManager {
   private watchers: FSWatcher[] = [];
   private watchedFiles = new Set<string>();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
   private running = false;
   private rerunRequested = false;
   private lastImportedCount = 0;
@@ -621,6 +626,15 @@ export class McpslySyncManager {
     private readonly readConfig: () => Promise<SyncRuntimeConfig>,
     private readonly onCatalogChanged: () => void,
   ) {}
+
+  private runSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task, task);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   private writeAtomicIfChanged(filePath: string, content: string, mode = 0o600): boolean {
     const resolved = path.resolve(filePath);
@@ -659,129 +673,301 @@ export class McpslySyncManager {
       this.rerunRequested = true;
       return this.getStatus();
     }
-    this.running = true;
-    try {
+    return this.runSerialized(async () => {
+      this.running = true;
+      try {
+        return await this.syncNowUnlocked();
+      } finally {
+        this.running = false;
+        if (this.rerunRequested) {
+          this.rerunRequested = false;
+          this.scheduleSync();
+        }
+      }
+    });
+  }
+
+  private async syncNowUnlocked(): Promise<SyncSummary> {
+    const cfg = await this.readConfig();
+    const canonicalPath = resolveConfigPath(cfg.configPath);
+    if (!cfg.syncCliConfigs) {
+      return this.buildSummary(cfg, 0);
+    }
+
+    const enabledPlatforms = this.getEnabledPlatforms(cfg);
+    const bins = ensureRuntimeBinaries();
+    const ledger = this.store.getSyncLedger();
+    const knownSet = new Set(ledger.knownServers);
+
+    // Step 1: Load current canonical catalog.
+    let loaded = loadMcpConfig(cfg.configPath);
+    const existingNames = new Set(loaded.servers.map((s) => s.name));
+    const additions: Record<string, Record<string, unknown>> = {};
+
+    // Step 2: Import newly added servers from every enabled & installed platform.
+    for (const id of SYNC_PLATFORM_IDS) {
+      if (!enabledPlatforms.has(id)) continue;
+      if (!detectPlatformInstalled(id)) continue;
+      const meta = platformMeta(id);
+      let discovered: DiscoveredExternalServer[] = [];
+      try {
+        switch (id) {
+          case "pi":
+            discovered = readExternalFromPi(meta.configPath);
+            break;
+          case "antigravity":
+            discovered = readExternalFromAntigravity(meta.configPath);
+            break;
+          case "codex":
+            discovered = readExternalFromCodex(meta.configPath);
+            break;
+          case "opencode":
+            discovered = readExternalFromOpenCode(meta.configPath);
+            break;
+          case "claude":
+            discovered = readExternalFromClaude(meta.configPath);
+            break;
+          case "paseo-bots":
+            discovered = readExternalFromPaseoBots(meta.configPath);
+            break;
+        }
+      } catch (err) {
+        this.platformErrors.set(id, err instanceof Error ? err.message : String(err));
+        continue;
+      }
+
+      for (const item of discovered) {
+        // Only import servers that are not in canonical mcp.json AND were not previously known/deleted.
+        if (existingNames.has(item.name) || knownSet.has(item.name) || additions[item.name]) {
+          continue;
+        }
+        additions[item.name] = item.entry;
+      }
+    }
+
+    let importedCount = 0;
+    if (Object.keys(additions).length > 0) {
+      this.selfWriteUntil.set(path.resolve(canonicalPath), Date.now() + SELF_WRITE_SUPPRESS_MS);
+      const merged = mergeServersIntoMcpConfig(cfg.configPath, additions);
+      importedCount = merged.added.length;
+      if (importedCount > 0) {
+        loaded = loadMcpConfig(cfg.configPath);
+      }
+    }
+    this.lastImportedCount = importedCount;
+
+    // Step 3: Determine General Settings enabled servers to fan out to standalone CLIs.
+    const defaultEnabledServers = loaded.servers.filter((srv) => this.store.resolveDefault(srv));
+    const allCanonicalNames = new Set(loaded.servers.map((s) => s.name));
+    const nextExportedByPlatform: Record<string, string[]> = { ...ledger.exportedByPlatform };
+
+    for (const id of SYNC_PLATFORM_IDS) {
+      this.platformErrors.delete(id);
+      if (!enabledPlatforms.has(id) || !detectPlatformInstalled(id)) {
+        continue;
+      }
+      const meta = platformMeta(id);
+      if (id === "paseo-bots") {
+        // Paseo Bots inherit enabled MCPs automatically via agent.open.before.
+        this.platformCounts.set(id, defaultEnabledServers.length);
+        nextExportedByPlatform[id] = defaultEnabledServers.map((s) => s.name);
+        continue;
+      }
+
+      try {
+        const exportedNames = this.exportToPlatform(
+          id,
+          meta.configPath,
+          defaultEnabledServers,
+          allCanonicalNames,
+          new Set(ledger.exportedByPlatform[id] ?? []),
+          canonicalPath,
+          bins,
+        );
+        this.platformCounts.set(id, exportedNames.length);
+        nextExportedByPlatform[id] = exportedNames;
+      } catch (err) {
+        this.platformErrors.set(id, err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    this.store.updateSyncLedger({
+      knownServers: [...allCanonicalNames].sort(),
+      exportedByPlatform: nextExportedByPlatform,
+      lastSyncAt: nowIso,
+    });
+
+    if (importedCount > 0) {
+      this.onCatalogChanged();
+    }
+
+    return this.buildSummary(cfg, importedCount);
+  }
+
+  /**
+   * Adds a brand-new shared MCP server to canonical mcp.json and syncs it across all enabled platforms.
+   */
+  async createServer(input: CreateMcpServerInput & { enabledByDefault?: boolean }): Promise<string> {
+    return this.runSerialized(async () => {
       const cfg = await this.readConfig();
       const canonicalPath = resolveConfigPath(cfg.configPath);
-      if (!cfg.syncCliConfigs) {
-        return this.buildSummary(cfg, 0);
+      const existedBefore = existsSync(canonicalPath);
+
+      this.selfWriteUntil.set(path.resolve(canonicalPath), Date.now() + SELF_WRITE_SUPPRESS_MS);
+      const created = addServerToMcpConfig(cfg.configPath, input);
+
+      const loaded = loadMcpConfig(cfg.configPath);
+      this.store.applyDefaultUpdates(
+        { [created.name]: input.enabledByDefault ?? true },
+        loaded.servers,
+      );
+
+      if (cfg.syncCliConfigs) {
+        await this.syncNowUnlocked();
+      }
+      if (!existedBefore) {
+        await this.startWatchers();
+      }
+      this.onCatalogChanged();
+      return created.name;
+    });
+  }
+
+  /**
+   * Permanently removes an MCP server from canonical mcp.json, every installed CLI config,
+   * Paseo Bot private MCP configs, and persisted state so watchers can never re-import it.
+   */
+  async deleteServerEverywhere(serverName: string): Promise<void> {
+    return this.runSerialized(async () => {
+      const name = serverName.trim();
+      if (!name || name === "paseo") {
+        throw new Error("Invalid MCP server name.");
       }
 
-      const enabledPlatforms = this.getEnabledPlatforms(cfg);
-      const bins = ensureRuntimeBinaries();
-      const ledger = this.store.getSyncLedger();
-      const knownSet = new Set(ledger.knownServers);
-
-      // Step 1: Load current canonical catalog.
-      let loaded = loadMcpConfig(cfg.configPath);
-      const existingNames = new Set(loaded.servers.map((s) => s.name));
-      const additions: Record<string, Record<string, unknown>> = {};
-
-      // Step 2: Import newly added servers from every enabled & installed platform.
+      const cfg = await this.readConfig();
+      const canonicalPath = resolveConfigPath(cfg.configPath);
+      const nowUntil = Date.now() + SELF_WRITE_SUPPRESS_MS;
+      this.selfWriteUntil.set(path.resolve(canonicalPath), nowUntil);
       for (const id of SYNC_PLATFORM_IDS) {
-        if (!enabledPlatforms.has(id)) continue;
-        if (!detectPlatformInstalled(id)) continue;
-        const meta = platformMeta(id);
-        let discovered: DiscoveredExternalServer[] = [];
-        try {
-          switch (id) {
-            case "pi":
-              discovered = readExternalFromPi(meta.configPath);
-              break;
-            case "antigravity":
-              discovered = readExternalFromAntigravity(meta.configPath);
-              break;
-            case "codex":
-              discovered = readExternalFromCodex(meta.configPath);
-              break;
-            case "opencode":
-              discovered = readExternalFromOpenCode(meta.configPath);
-              break;
-            case "claude":
-              discovered = readExternalFromClaude(meta.configPath);
-              break;
-            case "paseo-bots":
-              discovered = readExternalFromPaseoBots(meta.configPath);
-              break;
-          }
-        } catch (err) {
-          this.platformErrors.set(id, err instanceof Error ? err.message : String(err));
-          continue;
-        }
-
-        for (const item of discovered) {
-          // Only import servers that are not in canonical mcp.json AND were not previously known/deleted.
-          if (existingNames.has(item.name) || knownSet.has(item.name) || additions[item.name]) {
-            continue;
-          }
-          additions[item.name] = item.entry;
-        }
+        this.selfWriteUntil.set(path.resolve(platformMeta(id).configPath), nowUntil);
       }
 
-      let importedCount = 0;
-      if (Object.keys(additions).length > 0) {
-        this.selfWriteUntil.set(path.resolve(canonicalPath), Date.now() + SELF_WRITE_SUPPRESS_MS);
-        const merged = mergeServersIntoMcpConfig(cfg.configPath, additions);
-        importedCount = merged.added.length;
-        if (importedCount > 0) {
-          loaded = loadMcpConfig(cfg.configPath);
-        }
-      }
-      this.lastImportedCount = importedCount;
-
-      // Step 3: Determine General Settings enabled servers to fan out to standalone CLIs.
-      const defaultEnabledServers = loaded.servers.filter((srv) => this.store.resolveDefault(srv));
-      const allCanonicalNames = new Set(loaded.servers.map((s) => s.name));
-      const nextExportedByPlatform: Record<string, string[]> = { ...ledger.exportedByPlatform };
-
+      // Step 1: Purge from every installed platform config (even if currently paused) first.
       for (const id of SYNC_PLATFORM_IDS) {
-        this.platformErrors.delete(id);
-        if (!enabledPlatforms.has(id) || !detectPlatformInstalled(id)) {
-          continue;
-        }
-        const meta = platformMeta(id);
-        if (id === "paseo-bots") {
-          // Paseo Bots inherit enabled MCPs automatically via agent.open.before.
-          this.platformCounts.set(id, defaultEnabledServers.length);
-          nextExportedByPlatform[id] = defaultEnabledServers.map((s) => s.name);
-          continue;
-        }
+        this.removeServerFromPlatformConfig(id, platformMeta(id).configPath, name);
+      }
 
-        try {
-          const exportedNames = this.exportToPlatform(
-            id,
-            meta.configPath,
-            defaultEnabledServers,
-            allCanonicalNames,
-            new Set(ledger.exportedByPlatform[id] ?? []),
-            canonicalPath,
-            bins,
+      // Step 2: Remove from canonical mcp.json.
+      removeServerFromMcpConfig(cfg.configPath, name);
+
+      // Step 3: Clean persisted defaults, session overrides, and sync ledger.
+      this.store.purgeServer(name);
+
+      // Step 4: Refresh counts and ledger cleanly across enabled platforms.
+      if (cfg.syncCliConfigs) {
+        await this.syncNowUnlocked();
+      }
+      this.onCatalogChanged();
+    });
+  }
+
+  private removeServerFromPlatformConfig(
+    id: SyncPlatformId,
+    filePath: string,
+    serverName: string,
+  ): void {
+    if (!existsSync(filePath)) return;
+    try {
+      if (id === "pi" || id === "antigravity" || id === "claude") {
+        const doc = readJsonSafe<Record<string, unknown>>(filePath);
+        if (!doc || typeof doc !== "object") return;
+        const map = doc.mcpServers;
+        if (!map || typeof map !== "object" || Array.isArray(map)) return;
+        if (!Object.prototype.hasOwnProperty.call(map, serverName)) return;
+        const nextMap = { ...(map as Record<string, unknown>) };
+        delete nextMap[serverName];
+        this.writeAtomicIfChanged(
+          filePath,
+          `${JSON.stringify({ ...doc, mcpServers: nextMap }, null, 2)}\n`,
+          0o600,
+        );
+        return;
+      }
+
+      if (id === "codex") {
+        const existingText = readFileSync(filePath, "utf8");
+        const nextToml = removeCodexMcpServer(existingText, serverName);
+        if (nextToml !== existingText) {
+          this.writeAtomicIfChanged(filePath, nextToml, 0o600);
+        }
+        return;
+      }
+
+      if (id === "opencode") {
+        const doc = readJsonSafe<Record<string, unknown>>(filePath);
+        if (!doc || typeof doc.mcp !== "object" || !doc.mcp || Array.isArray(doc.mcp)) return;
+        const nextMcp = { ...(doc.mcp as Record<string, unknown>) };
+        let mutated = false;
+        if (Object.prototype.hasOwnProperty.call(nextMcp, serverName) && serverName !== "servers") {
+          delete nextMcp[serverName];
+          mutated = true;
+        }
+        if (
+          nextMcp.servers &&
+          typeof nextMcp.servers === "object" &&
+          !Array.isArray(nextMcp.servers) &&
+          Object.prototype.hasOwnProperty.call(nextMcp.servers, serverName)
+        ) {
+          const nextServers = { ...(nextMcp.servers as Record<string, unknown>) };
+          delete nextServers[serverName];
+          nextMcp.servers = nextServers;
+          mutated = true;
+        }
+        if (mutated) {
+          this.writeAtomicIfChanged(
+            filePath,
+            `${JSON.stringify({ ...doc, mcp: nextMcp }, null, 2)}\n`,
+            0o600,
           );
-          this.platformCounts.set(id, exportedNames.length);
-          nextExportedByPlatform[id] = exportedNames;
-        } catch (err) {
-          this.platformErrors.set(id, err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+
+      if (id === "paseo-bots") {
+        const bots = readJsonSafe<unknown[]>(filePath);
+        if (!Array.isArray(bots)) return;
+        let mutated = false;
+        const nextBots = bots.map((bot) => {
+          if (!bot || typeof bot !== "object" || Array.isArray(bot)) return bot;
+          const record = bot as Record<string, unknown>;
+          const privateMcp = record.privateMcp;
+          if (!privateMcp || typeof privateMcp !== "object" || Array.isArray(privateMcp)) {
+            return bot;
+          }
+          const privateObj = privateMcp as Record<string, unknown>;
+          if (!Array.isArray(privateObj.servers)) return bot;
+          const filtered = privateObj.servers.filter((srv) => {
+            if (!srv || typeof srv !== "object" || Array.isArray(srv)) return true;
+            const rawName = (srv as Record<string, unknown>).name;
+            return typeof rawName !== "string" || rawName.trim() !== serverName;
+          });
+          if (filtered.length === privateObj.servers.length) return bot;
+          mutated = true;
+          return {
+            ...record,
+            privateMcp: {
+              ...privateObj,
+              servers: filtered,
+            },
+          };
+        });
+        if (mutated) {
+          this.writeAtomicIfChanged(filePath, `${JSON.stringify(nextBots, null, 2)}\n`, 0o600);
         }
       }
-
-      const nowIso = new Date().toISOString();
-      this.store.updateSyncLedger({
-        knownServers: [...allCanonicalNames].sort(),
-        exportedByPlatform: nextExportedByPlatform,
-        lastSyncAt: nowIso,
-      });
-
-      if (importedCount > 0) {
-        this.onCatalogChanged();
-      }
-
-      return this.buildSummary(cfg, importedCount);
-    } finally {
-      this.running = false;
-      if (this.rerunRequested) {
-        this.rerunRequested = false;
-        this.scheduleSync();
-      }
+    } catch {
+      // Best-effort per-platform cleanup.
     }
   }
 

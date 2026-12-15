@@ -187,6 +187,154 @@ export function loadMcpConfig(configuredPath?: string): LoadedMcpConfig {
   return { configPath, configExists: true, servers };
 }
 
+export const VALID_MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function validateMcpServerName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!VALID_MCP_SERVER_NAME.test(trimmed)) {
+    throw new Error(
+      "Server name must use only letters, digits, '_' or '-' (1–64 characters) for cross-CLI compatibility.",
+    );
+  }
+  if (trimmed === "paseo") {
+    throw new Error('"paseo" is reserved for Paseo’s built-in MCP server.');
+  }
+  return trimmed;
+}
+
+export interface CreateMcpServerInput {
+  name: string;
+  transport: "http" | "sse" | "stdio";
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  description?: string;
+}
+
+function writeMcpConfigDoc(configPath: string, doc: Record<string, unknown>): void {
+  mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const tmp = `${configPath}.mcpsly.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  renameSync(tmp, configPath);
+}
+
+/**
+ * Adds a brand-new MCP server to the canonical mcp.json file atomically with 0600 permissions.
+ */
+export function addServerToMcpConfig(
+  configuredPath: string | undefined,
+  input: CreateMcpServerInput,
+): { configPath: string; name: string } {
+  const name = validateMcpServerName(input.name);
+  const description = input.description?.trim() || undefined;
+  let entry: Record<string, unknown>;
+
+  if (input.transport === "http" || input.transport === "sse") {
+    const rawUrl = input.url?.trim() ?? "";
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      throw new Error("Enter a valid http:// or https:// server URL.");
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error("Server URL must start with http:// or https://.");
+    }
+    const headers: Record<string, string> = {};
+    if (input.headers) {
+      for (const [k, v] of Object.entries(input.headers)) {
+        const key = k.trim();
+        if (key) headers[key] = v;
+      }
+    }
+    entry = {
+      ...(input.transport === "sse" ? { type: "sse" } : {}),
+      url: rawUrl,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(description ? { description } : {}),
+    };
+  } else {
+    const command = input.command?.trim() ?? "";
+    if (!command) {
+      throw new Error("STDIO servers require a command (e.g. npx or /usr/local/bin/node).");
+    }
+    const args = (input.args ?? []).map((a) => a.trim()).filter((a) => a.length > 0);
+    const env: Record<string, string> = {};
+    if (input.env) {
+      for (const [k, v] of Object.entries(input.env)) {
+        const key = k.trim();
+        if (key) env[key] = v;
+      }
+    }
+    entry = {
+      command,
+      ...(args.length > 0 ? { args } : {}),
+      ...(Object.keys(env).length > 0 ? { env } : {}),
+      ...(description ? { description } : {}),
+    };
+  }
+
+  const configPath = resolveConfigPath(configuredPath);
+  const existing = readJsonSafe<Record<string, unknown>>(configPath) ?? {};
+  const mapKey = existing["mcp-servers"] && !existing.mcpServers ? "mcp-servers" : "mcpServers";
+  const currentMap =
+    existing[mapKey] && typeof existing[mapKey] === "object" && !Array.isArray(existing[mapKey])
+      ? { ...(existing[mapKey] as Record<string, unknown>) }
+      : {};
+
+  if (Object.prototype.hasOwnProperty.call(currentMap, name)) {
+    throw new Error(`MCP server "${name}" already exists.`);
+  }
+
+  currentMap[name] = entry;
+  writeMcpConfigDoc(configPath, {
+    ...existing,
+    [mapKey]: currentMap,
+  });
+  return { configPath, name };
+}
+
+/**
+ * Permanently removes a named MCP server from the canonical mcp.json file atomically.
+ */
+export function removeServerFromMcpConfig(
+  configuredPath: string | undefined,
+  serverName: string,
+): { configPath: string; removed: boolean } {
+  const name = serverName.trim();
+  if (!name || name === "paseo") {
+    throw new Error("Invalid MCP server name.");
+  }
+
+  const configPath = resolveConfigPath(configuredPath);
+  if (!existsSync(configPath)) return { configPath, removed: false };
+
+  const existing = readJsonSafe<Record<string, unknown>>(configPath);
+  if (!existing || typeof existing !== "object") return { configPath, removed: false };
+
+  let removed = false;
+  const nextDoc: Record<string, unknown> = { ...existing };
+
+  for (const mapKey of ["mcpServers", "mcp-servers"] as const) {
+    const rawMap = nextDoc[mapKey];
+    if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
+      const copy = { ...(rawMap as Record<string, unknown>) };
+      if (Object.prototype.hasOwnProperty.call(copy, name)) {
+        delete copy[name];
+        nextDoc[mapKey] = copy;
+        removed = true;
+      }
+    }
+  }
+
+  if (removed) {
+    writeMcpConfigDoc(configPath, nextDoc);
+  }
+  return { configPath, removed };
+}
+
 /**
  * Merges newly discovered external MCP servers into the canonical mcp.json file atomically,
  * preserving all existing entries and top-level keys untouched.

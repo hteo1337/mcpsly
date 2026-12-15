@@ -406,6 +406,69 @@ export function renderCodexManagedBlock(servers: readonly CodexRenderServer[]): 
 }
 
 /**
+ * Removes a single `[mcp_servers.<name>]` section (and its subtables) whether inside or outside
+ * MCPsly's managed marker block, preserving every other MCP server and unrelated TOML section.
+ */
+export function removeCodexMcpServer(tomlText: string, targetName: string): string {
+  const lines = tomlText.split(/\r?\n/);
+  const out: string[] = [];
+  let skipping = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === START_MARKER || trimmed === END_MARKER) {
+      skipping = false;
+      out.push(line);
+      continue;
+    }
+
+    if (skipping && /^#\s*[a-zA-Z0-9_-]+:(?:start|end)\b/.test(trimmed)) {
+      skipping = false;
+    }
+
+    const header = parseTableHeader(trimmed);
+    if (header) {
+      if (header[0] === "mcp_servers" && header.length >= 2 && header[1] === targetName) {
+        skipping = true;
+        continue;
+      }
+      skipping = false;
+    }
+
+    if (skipping) continue;
+    out.push(line);
+  }
+
+  // Drop empty `# mcpsly:start ... # mcpsly:end` wrapper if no managed servers remain inside it.
+  const cleaned: string[] = [];
+  for (let i = 0; i < out.length; i += 1) {
+    if (out[i]!.trim() === START_MARKER) {
+      let endIdx = -1;
+      let hasContent = false;
+      for (let j = i + 1; j < out.length; j += 1) {
+        const t = out[j]!.trim();
+        if (t === END_MARKER) {
+          endIdx = j;
+          break;
+        }
+        if (t.length > 0) hasContent = true;
+      }
+      if (endIdx !== -1 && !hasContent) {
+        i = endIdx;
+        continue;
+      }
+    }
+    cleaned.push(out[i]!);
+  }
+
+  return cleaned
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd()
+    .concat(cleaned.some((l) => l.trim().length > 0) ? "\n" : "");
+}
+
+/**
  * Replaces MCPsly's managed block in Codex `config.toml` and removes any external
  * `[mcp_servers.<name>]` entries whose names are now managed by MCPsly so the output
  * stays 100% valid TOML with all unrelated sections preserved verbatim.

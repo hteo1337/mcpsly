@@ -118,6 +118,30 @@ export const reloadSessionRpc = defineRpc({
   output: SessionStatePayloadSchema,
 });
 
+export const createServerRpc = defineRpc({
+  name: "mcpsly.server.create",
+  input: z.object({
+    name: z.string().min(1).max(64),
+    transport: McpTransportSchema,
+    url: z.string().max(2048).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    command: z.string().max(1024).optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    description: z.string().max(400).optional(),
+    enabledByDefault: z.boolean().optional(),
+  }),
+  output: SessionStatePayloadSchema,
+});
+
+export const deleteServerRpc = defineRpc({
+  name: "mcpsly.server.delete",
+  input: z.object({
+    name: z.string().min(1).max(128),
+  }),
+  output: SessionStatePayloadSchema,
+});
+
 export const getListingAssetsRpc = defineRpc({
   name: "mcpsly.assets.get",
   input: z.object({}),

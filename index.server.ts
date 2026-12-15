@@ -12,7 +12,9 @@ import { prepareSessionIsolation } from "./server/isolation";
 import { McpslyStateStore } from "./server/state";
 import { McpslySyncManager, type SyncRuntimeConfig } from "./server/sync";
 import {
+  createServerRpc,
   DEFAULT_CONFIG_PATH,
+  deleteServerRpc,
   getListingAssetsRpc,
   getSessionStateRpc,
   getSyncStatusRpc,
@@ -313,6 +315,16 @@ export default function contribute(server: PluginServerContext) {
   server.handle(reloadSessionRpc, async ({ agentId, force }, { paseo }) => {
     await applySessionReload(paseo, agentId, Boolean(force));
     return buildStatePayload({ agentId });
+  });
+
+  server.handle(createServerRpc, async (input) => {
+    await syncManager.createServer(input);
+    return buildStatePayload({});
+  });
+
+  server.handle(deleteServerRpc, async ({ name }) => {
+    await syncManager.deleteServerEverywhere(name);
+    return buildStatePayload({});
   });
 
   server.handle(getSyncStatusRpc, async () => {
