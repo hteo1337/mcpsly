@@ -61,8 +61,9 @@ function resolveCommand(cmd) {
 const command = resolveCommand(rawCommand);
 const args = process.argv.slice(cmdIndex + 1);
 const baseName = path.basename(command).replace(/\.exe$/i, "");
+const effectiveGeminiDir = process.env.PASEO_AGY_GEMINI_DIR?.trim() || geminiDir;
 
-if (geminiDir && baseName === "agy" && args[0] === "acp") {
+if (effectiveGeminiDir && baseName === "agy" && args[0] === "acp") {
   const hasGeminiFlag = args.some(
     (arg) =>
       arg === "--gemini-dir" ||
@@ -71,7 +72,7 @@ if (geminiDir && baseName === "agy" && args[0] === "acp") {
       arg.startsWith("--gemini_dir="),
   );
   if (!hasGeminiFlag) {
-    args.splice(1, 0, "--gemini-dir", geminiDir);
+    args.splice(1, 0, "--gemini-dir", effectiveGeminiDir);
   }
 }
 

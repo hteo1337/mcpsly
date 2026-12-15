@@ -9,7 +9,7 @@ Click or tap the **MCPsly** pill above the composer on Desktop, Web, iOS, or And
 - Changes in the **MCPsly** pill apply only to the current session (never overwriting your general defaults or standalone CLI configs).
 - In a new draft conversation, your switches apply once when your first message creates that session.
 - In an active session, changes apply immediately when idle (batch-debounced so flipping several switches triggers one clean reload). If a turn is running, MCPsly waits and applies automatically as soon as the turn finishes, or immediately if you tap **Apply now**.
-- Future sessions, Paseo Bots, and standalone terminal CLIs inherit the general defaults configured in **Settings → Plugins → MCPsly** (also reachable directly via the **Settings** button inside the **MCPsly** pill).
+- Future sessions, Paseo Bots, and standalone terminal CLIs inherit the general defaults configured from the top-left **MCPsly** sidebar item (available across Desktop, Web, iOS, and Android; toggleable under **Settings → Sidebar**), **Settings → Plugins → MCPsly**, or the **Settings** button inside the **MCPsly** pill.
 - On Desktop and Web the pill opens an anchored popover; on iOS and Android it opens a native bottom sheet. Live changes sync across connected devices automatically.
 - Use `/mcpsly [on|off|toggle <name> | all on|off | reload]` or the **MCPsly: Manage shared MCP servers** Command Center action for keyboard control.
 
@@ -39,8 +39,8 @@ MCPsly resolves credentials per HTTP or SSE server at session open, reload, and 
 
 Requires Paseo 0.20.3 or later on both daemon and app, and works on macOS, Linux, Windows, Web, iOS, and Android.
 
-1. Place your server definitions under `mcpServers` in `~/.agents/mcps/mcp.json` (or let MCPsly import existing servers automatically from your installed CLIs or Paseo Bots), or set a custom file path in **Settings → Plugins → MCPsly** (or via `MCPSLY_CONFIG`).
-2. Configure default servers and per-platform CLI sync toggles in **Settings → Plugins → MCPsly**.
+1. Place your server definitions under `mcpServers` in `~/.agents/mcps/mcp.json` (or let MCPsly import existing servers automatically from your installed CLIs or Paseo Bots), or set a custom file path from the **MCPsly** sidebar screen or **Settings → Plugins → MCPsly** (or via `MCPSLY_CONFIG`).
+2. Configure default servers and per-platform CLI sync toggles from the **MCPsly** sidebar screen or **Settings → Plugins → MCPsly**.
 3. Override any server per Paseo session from the **MCPsly** composer pill — standalone terminal CLIs continue using your General Settings defaults.
 
 ## Data, permissions, and limits

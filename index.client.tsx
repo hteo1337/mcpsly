@@ -1,7 +1,8 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { installDraftComposerPill, setMcpslyIconUri } from "./client/draft-pill";
-import { createMcpslyPill } from "./client/mcpsly-pill";
+import { McpslyPill } from "./client/mcpsly-pill";
 import { McpslySettingsScreen } from "./client/settings-screen";
+import { MCPSLY_SCREEN_ID, McpslyFullScreen, McpslySidebarItem } from "./client/sidebar-item";
 import {
   getListingAssetsRpc,
   getSessionStateRpc,
@@ -40,13 +41,29 @@ export default function contribute(client: PluginClientContext) {
     client.addComposerPillItem({
       id: "mcpsly-pill",
       title: "MCPsly",
-      Component: createMcpslyPill(client),
+      Component: McpslyPill,
+    }),
+  );
+
+  cleanups.push(
+    client.addScreen({
+      id: MCPSLY_SCREEN_ID,
+      title: "MCPsly",
+      Component: McpslyFullScreen,
+    }),
+  );
+
+  cleanups.push(
+    client.addSidebarHeaderItem({
+      id: MCPSLY_SCREEN_ID,
+      title: "MCPsly",
+      Component: McpslySidebarItem,
     }),
   );
 
   cleanups.push(
     client.addSettingsScreen({
-      id: "mcpsly",
+      id: MCPSLY_SCREEN_ID,
       title: "MCPsly",
       icon: "Plug",
       Component: McpslySettingsScreen,
@@ -60,8 +77,8 @@ export default function contribute(client: PluginClientContext) {
       icon: "Plug",
       keywords: ["mcp", "mcpsly", "servers", "tools", "toggle"],
       context: "global",
-      onSelect({ openSettings }) {
-        openSettings("mcpsly");
+      onSelect({ openScreen }) {
+        openScreen({ screenId: MCPSLY_SCREEN_ID });
       },
     }),
   );
@@ -72,10 +89,10 @@ export default function contribute(client: PluginClientContext) {
       description: "Enable, disable, or reload MCP servers for this session",
       argumentHint: "[on|off|toggle <name> | all on|off | reload]",
       context: "agent",
-      async onSubmit({ args, agent, rpc, openSettings }) {
+      async onSubmit({ args, agent, rpc, openScreen }) {
         const trimmed = args.trim();
         if (!trimmed) {
-          openSettings("mcpsly");
+          openScreen({ screenId: MCPSLY_SCREEN_ID });
           return;
         }
 

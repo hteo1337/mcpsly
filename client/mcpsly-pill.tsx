@@ -1,5 +1,4 @@
 import {
-  type PluginClientContext,
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
   useRpc,
@@ -17,6 +16,7 @@ import {
   setServersRpc,
   stateChangesSub,
 } from "../shared/contracts";
+import { MCPSLY_SCREEN_ID } from "./sidebar-item";
 import { setCachedTheme } from "./theme-store";
 import { ToggleSwitch } from "./toggle-switch";
 
@@ -26,12 +26,13 @@ function transportLabel(transport: McpServerSummary["transport"]): string {
   return "HTTP";
 }
 
-function createMcpslyPopover(client: PluginClientContext, fallbackAgentId: string) {
+function createMcpslyPopover(fallbackAgentId: string) {
   return function McpslyPopover({
     agentId: popoverAgentId,
     theme,
     layout,
     close,
+    openScreen,
   }: PluginComposerPillPopoverProps) {
     const agentId = popoverAgentId || fallbackAgentId;
     const queryClient = useQueryClient();
@@ -601,7 +602,7 @@ function createMcpslyPopover(client: PluginClientContext, fallbackAgentId: strin
             accessibilityLabel="Open MCPsly settings"
             onPress={() => {
               close();
-              client.openSettings("mcpsly");
+              openScreen({ screenId: MCPSLY_SCREEN_ID });
             }}
             hitSlop={6}
           >
@@ -613,19 +614,17 @@ function createMcpslyPopover(client: PluginClientContext, fallbackAgentId: strin
   };
 }
 
-export function createMcpslyPill(client: PluginClientContext) {
-  return function McpslyPill({ agentId, theme, openPopover }: PluginComposerPillItemProps) {
-    useEffect(() => {
-      setCachedTheme(theme);
-    }, [theme]);
-    const Popover = useMemo(() => createMcpslyPopover(client, agentId), [agentId]);
-    return (
-      <ComposerPill
-        icon="Plug"
-        label="MCPsly"
-        title="Enable or disable MCP servers for this session"
-        onPress={() => openPopover(Popover)}
-      />
-    );
-  };
+export function McpslyPill({ agentId, theme, openPopover }: PluginComposerPillItemProps) {
+  useEffect(() => {
+    setCachedTheme(theme);
+  }, [theme]);
+  const Popover = useMemo(() => createMcpslyPopover(agentId), [agentId]);
+  return (
+    <ComposerPill
+      icon="Plug"
+      label="MCPsly"
+      title="Enable or disable MCP servers for this session"
+      onPress={() => openPopover(Popover)}
+    />
+  );
 }

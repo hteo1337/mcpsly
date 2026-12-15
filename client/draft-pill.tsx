@@ -31,6 +31,7 @@ import {
   setServersRpc,
   stateChangesSub,
 } from "../shared/contracts";
+import { MCPSLY_SCREEN_ID } from "./sidebar-item";
 import {
   type McpslyTheme,
   type PillStyleHints,
@@ -661,7 +662,7 @@ function DraftMcpslyModal({
               accessibilityLabel="Open MCPsly settings"
               onPress={() => {
                 onClose();
-                client.openSettings("mcpsly");
+                client.openScreen({ screenId: MCPSLY_SCREEN_ID });
               }}
               hitSlop={6}
             >
