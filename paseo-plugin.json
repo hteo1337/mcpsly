@@ -1,10 +1,11 @@
 {
   "id": "mcpsly",
   "name": "MCPsly",
-  "description": "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code), with bidirectional sync and per-session switches.",
+  "description": "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code) — add, toggle, sync, and delete MCPs everywhere.",
   "icon": "assets/icon.png",
   "media": [
     "assets/hero.png",
+    "assets/manage.png",
     "assets/cli-sync.png",
     "assets/popover.png",
     "assets/providers.png"

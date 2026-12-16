@@ -1,4 +1,4 @@
-MCPsly gives every Paseo agent, subagent, Bot, and standalone terminal CLI one shared MCP server catalog — with bidirectional synchronization across platforms and a per-session switch menu right above the Paseo composer.
+MCPsly gives every Paseo agent, subagent, Bot, and standalone terminal CLI one shared MCP server catalog — letting you add brand-new HTTP, SSE, or STDIO servers, toggle them per session, sync bidirectionally across platforms, and permanently delete MCPs everywhere with confirmation right from Paseo's top-left sidebar or Settings.
 
 Maintain your MCP servers once in `~/.agents/mcps/mcp.json` (or add a server from any CLI or Paseo Bot) and keep Antigravity, Pi, OpenCode, Codex, Claude Code, Copilot, ACP providers, and Paseo Bots synchronized automatically.
 

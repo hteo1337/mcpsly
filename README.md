@@ -1,6 +1,6 @@
 # MCPsly
 
-One shared MCP server catalog, bidirectional CLI/Bot sync, and a per-session switch pill for every [Paseo](https://paseo.sh) agent, subagent, Bot, and standalone terminal CLI — across Desktop, Web, iOS, and Android.
+One shared MCP server catalog to add, toggle, sync, and delete MCPs everywhere — with bidirectional CLI/Bot sync, a top-left sidebar screen, and a per-session switch pill for every [Paseo](https://paseo.sh) agent, subagent, Bot, and standalone terminal CLI across Desktop, Web, iOS, and Android.
 
 ![MCPsly Hero](assets/hero.png)
 
@@ -15,6 +15,8 @@ One shared MCP server catalog, bidirectional CLI/Bot sync, and a per-session swi
 - **Create & delete everywhere from Settings:** Add a brand-new HTTP, SSE, or STDIO MCP server directly from the MCPsly screen (`+ Add MCP`) to fan it out across every synced CLI and Bot automatically, or click the trash button beside any server's toggle to permanently remove it from `mcp.json` and every synced platform with confirmation.
 - **Top-left sidebar shortcut & full screen:** Opens MCPsly straight from the top-left sidebar header on Desktop, Web, iOS, and Android (toggleable under **Settings → Sidebar**), while also staying available in **Settings → Plugins → MCPsly**.
 - **Slash command & Command Center:** Run `/mcpsly [on|off|toggle <name> | all on|off | reload]` or open **MCPsly: Manage shared MCP servers** from `Cmd+K` / `Ctrl+K`.
+
+![Add and Delete Shared MCP Servers Everywhere](assets/manage.png)
 
 ![Terminal CLI Parity and Bidirectional Sync](assets/cli-sync.png)
 

@@ -1,8 +1,8 @@
 {
   "name": "mcpsly",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
-  "description": "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code), with bidirectional sync and per-session switches.",
+  "description": "Single source of truth for shared MCP servers across Paseo agents, Bots, and standalone CLIs (Pi, OpenCode, Antigravity, Codex, Claude Code) — add, toggle, sync, and delete MCPs everywhere.",
   "license": "MIT",
   "repository": {
     "type": "git",
