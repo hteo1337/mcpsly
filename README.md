@@ -8,7 +8,7 @@ One shared MCP server catalog to add, toggle, sync, and delete MCPs everywhere �
 
 - **Single source of truth everywhere:** Reads `~/.agents/mcps/mcp.json` (configurable in Settings or via `MCPSLY_CONFIG`) and delivers enabled MCP servers to Antigravity, Pi, OpenCode, Codex, Claude Code, GitHub Copilot, OMP, ACP providers, subagents, Paseo Bots, and standalone terminal CLIs.
 - **Bidirectional CLI & Bot synchronization:** Keeps `~/.pi/agent/mcp.json`, `~/.config/opencode/opencode.json` (v2 `mcp.servers`), `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml` (`# mcpsly:start ... # mcpsly:end`), and `~/.claude.json` in sync with your General Settings defaults. Adding an MCP to any supported CLI or Paseo Bot automatically imports it into `mcp.json` and syncs it everywhere.
-- **Paseo per-session isolation:** Paseo sessions use lightweight symlinked shadow config directories (`PI_CODING_AGENT_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`, and `--gemini-dir` for Antigravity) so standalone terminal CLIs keep all General Settings MCPs while toggling an MCP off inside Paseo genuinely disables it for that session.
+- **Paseo per-session isolation & native Code Mode:** OpenCode and Pi sessions receive per-session native config directories (`OPENCODE_CONFIG_DIR/opencode.json` with native Code Mode `codemode: true` and `PI_CODING_AGENT_DIR/mcp.json` preserving `exposure`, `toolExposure`, `description`, and live OAuth/provider auth), avoiding eager tool schema bloat while keeping standalone CLI configs untouched. Codex and Claude Code use per-session stripped shadow directories (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and Antigravity uses `--gemini-dir` isolation — all cleaned up automatically on archive.
 - **In-session & pre-send `MCPsly` composer pill (session-only):** Toggle any MCP server on or off right above the composer for **this session only** — before sending the first message in a new conversation (right beside **Import session** and on the New Workspace screen) as well as in any active session, with batch-debounced live reload when idle and automatic apply after busy turns.
 - **Desktop, Web, iOS & Android:** 100% React Native & Paseo UI components — anchored popover on Desktop/Web, native bottom sheet on iOS/Android, with search filtering, batch `All on` / `All off`, per-platform sync controls, and real-time cross-device sync.
 - **Automatic credential resolution & standalone auth bridge:** Supports `!` shell command headers (e.g. `!echo Bearer $(gh auth token)`), `${ENV_VAR}` expansion, OAuth refresh with atomic `0600` write-back to `~/.pi/agent/mcp-auth.json`, and `auth.provider` lookups from `~/.pi/agent/auth.json` — both inside Paseo and in standalone CLIs via MCPsly's bundled zero-dependency `mcp-bridge.mjs`.
@@ -29,10 +29,10 @@ One shared MCP server catalog to add, toggle, sync, and delete MCPs everywhere �
 | Platform | Paseo Session Delivery | Standalone CLI Sync | Bidirectional Import | Per-Session Isolation |
 | --- | --- | --- | --- | --- |
 | **Antigravity (`agy`)** | ACP `mcpServers` | `~/.gemini/config/mcp_config.json` | Yes | `--gemini-dir` shadow |
-| **Pi (`pi`)** | Paseo Pi extension | `~/.pi/agent/mcp.json` | Yes | `PI_CODING_AGENT_DIR` shadow |
-| **OpenCode (`opencode`)** | Paseo v2 `SessionMcp` | `~/.config/opencode/opencode.json` (`mcp.servers`) | Yes | `OPENCODE_CONFIG_DIR` + dedicated wrap |
-| **Codex (`codex`)** | Per-session `mcp_servers` | `~/.codex/config.toml` (`# mcpsly:start..end`) | Yes | `CODEX_HOME` shadow |
-| **Claude Code (`claude`)** | Native `mcpServers` | `~/.claude.json` (`mcpServers`) | Yes | `CLAUDE_CONFIG_DIR` shadow |
+| **Pi (`pi`)** | Native per-session `mcp.json` (`codemode` / `exposure` preserved) | `~/.pi/agent/mcp.json` | Yes | Per-session `PI_CODING_AGENT_DIR` |
+| **OpenCode (`opencode`)** | Native per-session `opencode.json` (`codemode: true`) | `~/.config/opencode/opencode.json` (`mcp.servers`) | Yes | Per-session `OPENCODE_CONFIG_DIR` + dedicated wrap |
+| **Codex (`codex`)** | Per-session `mcp_servers` (native deferred) | `~/.codex/config.toml` (`# mcpsly:start..end`) | Yes | Per-session `CODEX_HOME` shadow |
+| **Claude Code (`claude`)** | Native `mcpServers` (`ToolSearch` deferred) | `~/.claude.json` (`mcpServers`) | Yes | Per-session `CLAUDE_CONFIG_DIR` shadow |
 | **Paseo Bots & Subagents** | Inherited via `agent.open.before` | Automatic via Paseo hook | Yes (`assistants.json`) | Per-session switches |
 | **Copilot / OMP / ACP** | Paseo `agent.open.before` | — | — | Per-session switches |
 

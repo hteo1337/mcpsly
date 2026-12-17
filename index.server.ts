@@ -8,7 +8,7 @@ type PaseoApi = PluginHookContext["paseo"];
 import { getListingAssets } from "./server/assets";
 import { inspectServerAuth, prepareLaunchServer } from "./server/auth";
 import { loadMcpConfig } from "./server/config";
-import { prepareSessionIsolation } from "./server/isolation";
+import { cleanupSessionIsolationDir, prepareSessionIsolation } from "./server/isolation";
 import { McpslyStateStore } from "./server/state";
 import { McpslySyncManager, type SyncRuntimeConfig } from "./server/sync";
 import {
@@ -207,7 +207,6 @@ export default function contribute(server: PluginServerContext) {
     if (!loaded.configExists || loaded.servers.length === 0) return;
 
     const enabledPlatforms = syncManager.getEnabledPlatforms(runtime);
-    const isolation = prepareSessionIsolation(request, enabledPlatforms);
 
     const sessionMap = store.ensureSessionSnapshot(
       request.agentId,
@@ -219,15 +218,31 @@ export default function contribute(server: PluginServerContext) {
     const enabledServers = loaded.servers.filter((entry) => {
       if (!sessionMap[entry.name]) return false;
       if (request.mcpServers?.[entry.name]) return false;
-      if (request.provider === "pi" && !PI_VALID_MCP_NAME.test(entry.name)) {
-        console.warn(`[mcpsly] Skipping "${entry.name}" for Pi: name must match /^[A-Za-z0-9_-]+$/.`);
-        return false;
+      if (request.provider === "pi") {
+        if (!PI_VALID_MCP_NAME.test(entry.name)) {
+          console.warn(`[mcpsly] Skipping "${entry.name}" for Pi: name must match /^[A-Za-z0-9_-]+$/.`);
+          return false;
+        }
+        if (entry.transport === "sse") {
+          console.warn(`[mcpsly] Skipping SSE server "${entry.name}" for Pi: Pi supports stdio and streamable HTTP only.`);
+          return false;
+        }
       }
       return true;
     });
 
+    const isolation = prepareSessionIsolation({
+      request,
+      enabledPlatforms,
+      allServers: loaded.servers,
+      enabledServers,
+      configPath: loaded.configPath,
+    });
+    const nativeDelivered = isolation.nativeDeliveredServers ?? new Set<string>();
+    const bridgeServers = enabledServers.filter((entry) => !nativeDelivered.has(entry.name));
+
     const prepared = await Promise.all(
-      enabledServers.map(async (entry) => ({
+      bridgeServers.map(async (entry) => ({
         name: entry.name,
         config: await prepareLaunchServer(entry),
       })),
@@ -237,6 +252,9 @@ export default function contribute(server: PluginServerContext) {
     const appliedMap: Record<string, boolean> = {};
     for (const entry of loaded.servers) {
       appliedMap[entry.name] = false;
+    }
+    for (const name of nativeDelivered) {
+      appliedMap[name] = true;
     }
     for (const item of prepared) {
       if (!item.config) continue;
@@ -278,6 +296,7 @@ export default function contribute(server: PluginServerContext) {
       debounceTimers.delete(agent.id);
     }
     store.removeSession(agent.id);
+    cleanupSessionIsolationDir(agent.id);
   });
 
   server.handle(getSessionStateRpc, async ({ agentId, draftKey }) => {

@@ -14,12 +14,36 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 import type { PluginLaunchWrap, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import type { ParsedMcpServer } from "./config";
 import { ensureRuntimeBinaries, mcpslyDataDir } from "./runtime-bin";
+import { buildOpenCodeEntry, buildPiEntry, PI_VALID_MCP_NAME } from "./sync";
 import { stripAllCodexMcpSections } from "./toml";
 
 export interface SessionIsolationPatch {
   env?: Record<string, string>;
   wrap?: PluginLaunchWrap;
+  /**
+   * Server names delivered via the harness's native per-session config file so
+   * Paseo's request.mcpServers bridge does not re-inject or downgrade them
+   * (for example OpenCode's bridge forcing codemode: false or Pi stripping exposure/OAuth).
+   */
+  nativeDeliveredServers?: ReadonlySet<string>;
+}
+
+export interface SessionIsolationInput {
+  request: PluginSessionOpenRequest;
+  enabledPlatforms: ReadonlySet<string>;
+  allServers: readonly ParsedMcpServer[];
+  enabledServers: readonly ParsedMcpServer[];
+  configPath: string;
+}
+
+function safeSessionKey(agentId: string): string {
+  return agentId.replace(/[^A-Za-z0-9._-]/g, "_") || "default";
+}
+
+function sessionRoot(agentId: string, provider: string): string {
+  return path.join(mcpslyDataDir(), "sessions", safeSessionKey(agentId), provider);
 }
 
 function writeFileIfChanged(filePath: string, content: string, mode = 0o600): void {
@@ -42,7 +66,7 @@ function writeFileIfChanged(filePath: string, content: string, mode = 0o600): vo
 
 /**
  * Mirrors every entry of sourceDir into shadowDir via symlinks except excludedNames.
- * Existing non-symlink files inside shadowDir (such as shadow mcp.json) are preserved.
+ * Existing non-symlink files inside shadowDir (such as per-session mcp.json) are preserved.
  */
 function syncShadowLinks(sourceDir: string, shadowDir: string, excludedNames: ReadonlySet<string>): void {
   mkdirSync(shadowDir, { recursive: true, mode: 0o700 });
@@ -104,7 +128,9 @@ function syncShadowLinks(sourceDir: string, shadowDir: string, excludedNames: Re
       // Missing link; create below.
     }
     try {
-      symlinkSync(target, linkPath);
+      const linkType =
+        process.platform === "win32" && lstatSync(target).isDirectory() ? "junction" : undefined;
+      symlinkSync(target, linkPath, linkType);
     } catch {
       // Best-effort symlink (e.g. concurrent open race).
     }
@@ -116,97 +142,187 @@ function isSameOrInside(candidate: string, parentDir: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-function preparePiShadow(request: PluginSessionOpenRequest): SessionIsolationPatch {
-  const shadowRoot = path.join(mcpslyDataDir(), "shadow", "pi");
-  const sourceDir =
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Pi natively reads $PI_CODING_AGENT_DIR/mcp.json with full support for exposure
+ * (codemode default, deferred, direct, hidden), toolExposure, description, oauth refresh,
+ * auth.provider, and !cmd headers. Delivering per-session servers via mcp.json avoids
+ * Paseo's toPiMcpConfig stripping those fields or freezing short-lived OAuth tokens.
+ */
+function preparePiSession(input: SessionIsolationInput): SessionIsolationPatch {
+  const { request, enabledPlatforms, allServers, enabledServers } = input;
+  const sessionDir = sessionRoot(request.agentId, "pi");
+  const defaultDir = path.join(homedir(), ".pi", "agent");
+  const candidateSource =
     request.env?.PI_CODING_AGENT_DIR?.trim() ||
     process.env.PI_CODING_AGENT_DIR?.trim() ||
-    path.join(homedir(), ".pi", "agent");
-  if (isSameOrInside(sourceDir, shadowRoot)) return {};
+    defaultDir;
+  const sourceDir = isSameOrInside(candidateSource, sessionDir) ? defaultDir : candidateSource;
 
-  syncShadowLinks(sourceDir, shadowRoot, new Set(["mcp.json"]));
-  writeFileIfChanged(path.join(shadowRoot, "mcp.json"), '{"mcpServers":{}}\n', 0o600);
+  syncShadowLinks(sourceDir, sessionDir, new Set(["mcp.json"]));
+
+  let baseDoc: Record<string, unknown> = {};
+  const srcMcp = path.join(sourceDir, "mcp.json");
+  if (existsSync(srcMcp)) {
+    try {
+      const parsed = JSON.parse(readFileSync(srcMcp, "utf8")) as unknown;
+      if (isPlainObject(parsed)) {
+        baseDoc = { ...parsed };
+      }
+    } catch {
+      // Keep minimal mcp.json.
+    }
+  }
+
+  const managedNames = new Set(allServers.map((s) => s.name));
+  const nextServers: Record<string, unknown> = {};
+  if (!enabledPlatforms.has("pi") && isPlainObject(baseDoc.mcpServers)) {
+    for (const [name, cfg] of Object.entries(baseDoc.mcpServers)) {
+      if (!managedNames.has(name)) {
+        nextServers[name] = cfg;
+      }
+    }
+  }
+
+  const delivered = new Set<string>();
+  for (const entry of enabledServers) {
+    if (!PI_VALID_MCP_NAME.test(entry.name) || entry.transport === "sse") continue;
+    nextServers[entry.name] = buildPiEntry(entry);
+    delivered.add(entry.name);
+  }
+
+  const nextDoc = { ...baseDoc, mcpServers: nextServers };
+  writeFileIfChanged(path.join(sessionDir, "mcp.json"), `${JSON.stringify(nextDoc, null, 2)}\n`, 0o600);
+
   return {
-    env: { PI_CODING_AGENT_DIR: shadowRoot },
+    env: { PI_CODING_AGENT_DIR: sessionDir },
+    nativeDeliveredServers: delivered,
   };
 }
 
 function prepareCodexShadow(request: PluginSessionOpenRequest): SessionIsolationPatch {
-  const shadowRoot = path.join(mcpslyDataDir(), "shadow", "codex");
-  const sourceDir =
+  const sessionDir = sessionRoot(request.agentId, "codex");
+  const defaultDir = path.join(homedir(), ".codex");
+  const candidateSource =
     request.env?.CODEX_HOME?.trim() ||
     process.env.CODEX_HOME?.trim() ||
-    path.join(homedir(), ".codex");
-  if (isSameOrInside(sourceDir, shadowRoot)) return {};
+    defaultDir;
+  const sourceDir = isSameOrInside(candidateSource, sessionDir) ? defaultDir : candidateSource;
 
-  syncShadowLinks(sourceDir, shadowRoot, new Set(["config.toml"]));
+  syncShadowLinks(sourceDir, sessionDir, new Set(["config.toml"]));
   const srcTomlPath = path.join(sourceDir, "config.toml");
   const stripped = existsSync(srcTomlPath)
     ? stripAllCodexMcpSections(readFileSync(srcTomlPath, "utf8"))
     : "";
-  writeFileIfChanged(path.join(shadowRoot, "config.toml"), stripped, 0o600);
+  writeFileIfChanged(path.join(sessionDir, "config.toml"), stripped, 0o600);
   return {
-    env: { CODEX_HOME: shadowRoot },
+    env: { CODEX_HOME: sessionDir },
   };
 }
 
-function prepareOpenCodeShadow(request: PluginSessionOpenRequest): SessionIsolationPatch {
-  const shadowRoot = path.join(mcpslyDataDir(), "shadow", "opencode");
+/**
+ * OpenCode v2 exposes native mcp.servers in opencode.json through Code Mode by default
+ * (codemode: true), keeping hundreds of MCP tool schemas out of every prompt. Routing
+ * MCPsly servers through Paseo's request.mcpServers instead registers them via
+ * paseo-managed-bridge with options: { codemode: false }, dumping all raw schemas eagerly
+ * into every turn (~200K+ tokens). Writing per-session opencode.json preserves both
+ * per-session isolation and native Code Mode.
+ */
+function prepareOpenCodeSession(input: SessionIsolationInput): SessionIsolationPatch {
+  const { request, enabledPlatforms, allServers, enabledServers, configPath } = input;
+  const sessionDir = sessionRoot(request.agentId, "opencode");
   const xdgConfig =
     request.env?.XDG_CONFIG_HOME?.trim() ||
     process.env.XDG_CONFIG_HOME?.trim() ||
     path.join(homedir(), ".config");
-  const sourceDir =
+  const defaultDir = path.join(xdgConfig, "opencode");
+  const candidateSource =
     request.env?.OPENCODE_CONFIG_DIR?.trim() ||
     process.env.OPENCODE_CONFIG_DIR?.trim() ||
-    path.join(xdgConfig, "opencode");
-  if (isSameOrInside(sourceDir, shadowRoot)) return {};
+    defaultDir;
+  const sourceDir = isSameOrInside(candidateSource, sessionDir) ? defaultDir : candidateSource;
 
-  syncShadowLinks(sourceDir, shadowRoot, new Set(["opencode.json", "opencode.jsonc"]));
+  syncShadowLinks(sourceDir, sessionDir, new Set(["opencode.json", "opencode.jsonc"]));
 
-  let shadowDoc: Record<string, unknown> = { mcp: { servers: {} } };
+  let shadowDoc: Record<string, unknown> = {};
   const srcConfig = path.join(sourceDir, "opencode.json");
   if (existsSync(srcConfig)) {
     try {
-      const parsed = JSON.parse(readFileSync(srcConfig, "utf8")) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        shadowDoc = { ...parsed, mcp: { servers: {} } };
+      const parsed = JSON.parse(readFileSync(srcConfig, "utf8")) as unknown;
+      if (isPlainObject(parsed)) {
+        shadowDoc = { ...parsed };
       }
     } catch {
-      // Keep clean empty mcp object.
+      // Keep clean doc.
     }
   }
+
+  const managedNames = new Set(allServers.map((s) => s.name));
+  const existingMcp = isPlainObject(shadowDoc.mcp) ? shadowDoc.mcp : {};
+  const nextServers: Record<string, unknown> = {};
+
+  if (!enabledPlatforms.has("opencode") && isPlainObject(existingMcp.servers)) {
+    for (const [name, cfg] of Object.entries(existingMcp.servers)) {
+      if (!managedNames.has(name)) {
+        nextServers[name] = cfg;
+      }
+    }
+  }
+
+  const bins = ensureRuntimeBinaries();
+  const delivered = new Set<string>();
+  for (const entry of enabledServers) {
+    const rendered = buildOpenCodeEntry(entry, configPath, bins);
+    if (!rendered) continue;
+    nextServers[entry.name] = rendered;
+    delivered.add(entry.name);
+  }
+
+  const nextMcp: Record<string, unknown> = { servers: nextServers };
+  if (existingMcp.timeout !== undefined) {
+    nextMcp.timeout = existingMcp.timeout;
+  }
+  shadowDoc.mcp = nextMcp;
+
   writeFileIfChanged(
-    path.join(shadowRoot, "opencode.json"),
+    path.join(sessionDir, "opencode.json"),
     `${JSON.stringify(shadowDoc, null, 2)}\n`,
     0o600,
   );
 
   // OpenCode v2 only launches a dedicated server honoring OPENCODE_CONFIG_DIR when a wrap is present.
-  const bins = !request.wrap ? ensureRuntimeBinaries() : null;
+  const wrap = !request.wrap && bins
+    ? ([bins.nodeBin, bins.wrapScript, "--passthrough"] as PluginLaunchWrap)
+    : undefined;
   return {
-    env: { OPENCODE_CONFIG_DIR: shadowRoot },
-    ...(bins ? { wrap: [bins.nodeBin, bins.wrapScript, "--passthrough"] as PluginLaunchWrap } : {}),
+    env: { OPENCODE_CONFIG_DIR: sessionDir },
+    ...(wrap ? { wrap } : {}),
+    nativeDeliveredServers: delivered,
   };
 }
 
 function prepareClaudeShadow(request: PluginSessionOpenRequest): SessionIsolationPatch {
-  const shadowRoot = path.join(mcpslyDataDir(), "shadow", "claude");
+  const sessionDir = sessionRoot(request.agentId, "claude");
   const customDir =
     request.env?.CLAUDE_CONFIG_DIR?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim();
-  const sourceDir = customDir || path.join(homedir(), ".claude");
-  if (isSameOrInside(sourceDir, shadowRoot)) return {};
+  const defaultDir = path.join(homedir(), ".claude");
+  const candidateSource = customDir || defaultDir;
+  const sourceDir = isSameOrInside(candidateSource, sessionDir) ? defaultDir : candidateSource;
 
-  syncShadowLinks(sourceDir, shadowRoot, new Set([".claude.json"]));
+  syncShadowLinks(sourceDir, sessionDir, new Set([".claude.json"]));
 
-  const srcJson = customDir
-    ? path.join(customDir, ".claude.json")
-    : path.join(homedir(), ".claude.json");
+  const srcJson =
+    customDir && !isSameOrInside(customDir, sessionDir)
+      ? path.join(customDir, ".claude.json")
+      : path.join(homedir(), ".claude.json");
   let shadowDoc: Record<string, unknown> = { mcpServers: {} };
   if (existsSync(srcJson)) {
     try {
-      const parsed = JSON.parse(readFileSync(srcJson, "utf8")) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const parsed = JSON.parse(readFileSync(srcJson, "utf8")) as unknown;
+      if (isPlainObject(parsed)) {
         shadowDoc = { ...parsed, mcpServers: {} };
       }
     } catch {
@@ -214,12 +330,12 @@ function prepareClaudeShadow(request: PluginSessionOpenRequest): SessionIsolatio
     }
   }
   writeFileIfChanged(
-    path.join(shadowRoot, ".claude.json"),
+    path.join(sessionDir, ".claude.json"),
     `${JSON.stringify(shadowDoc, null, 2)}\n`,
     0o600,
   );
   return {
-    env: { CLAUDE_CONFIG_DIR: shadowRoot },
+    env: { CLAUDE_CONFIG_DIR: sessionDir },
   };
 }
 
@@ -230,6 +346,7 @@ function prepareAntigravityShadow(request: PluginSessionOpenRequest): SessionIso
   if (!bins) return {};
 
   const sourceGemini = path.join(homedir(), ".gemini");
+  // Keep shared shadow/gemini path for cooperative detection by sibling plugins (e.g. SKILLsly).
   const shadowGemini = path.join(mcpslyDataDir(), "shadow", "gemini");
   const shadowConfig = path.join(shadowGemini, "config");
 
@@ -254,21 +371,20 @@ function prepareAntigravityShadow(request: PluginSessionOpenRequest): SessionIso
 }
 
 /**
- * Isolates a Paseo agent session from global CLI MCP config files so MCPsly's per-session
- * switches stay authoritative without affecting standalone terminal CLI sessions.
+ * Isolates a Paseo agent session from global CLI MCP config files and delivers native
+ * per-session MCP config for harnesses whose native loader preserves Code Mode / exposure
+ * metadata (OpenCode, Pi), while keeping standalone terminal CLI configs untouched.
  */
-export function prepareSessionIsolation(
-  request: PluginSessionOpenRequest,
-  enabledPlatforms: ReadonlySet<string>,
-): SessionIsolationPatch {
+export function prepareSessionIsolation(input: SessionIsolationInput): SessionIsolationPatch {
+  const { request, enabledPlatforms } = input;
   try {
     switch (request.provider) {
       case "pi":
-        return enabledPlatforms.has("pi") ? preparePiShadow(request) : {};
+        return preparePiSession(input);
+      case "opencode":
+        return prepareOpenCodeSession(input);
       case "codex":
         return enabledPlatforms.has("codex") ? prepareCodexShadow(request) : {};
-      case "opencode":
-        return enabledPlatforms.has("opencode") ? prepareOpenCodeShadow(request) : {};
       case "claude":
         return enabledPlatforms.has("claude") ? prepareClaudeShadow(request) : {};
       case "antigravity":
@@ -279,6 +395,17 @@ export function prepareSessionIsolation(
   } catch (error) {
     console.warn(`[mcpsly] Shadow isolation skipped for ${request.provider}:`, error);
     return {};
+  }
+}
+
+export function cleanupSessionIsolationDir(agentId: string): void {
+  const dir = path.join(mcpslyDataDir(), "sessions", safeSessionKey(agentId));
+  if (existsSync(dir)) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup.
+    }
   }
 }
 

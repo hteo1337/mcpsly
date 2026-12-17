@@ -53,7 +53,7 @@ interface DiscoveredExternalServer {
   entry: Record<string, unknown>;
 }
 
-const PI_VALID_MCP_NAME = /^[A-Za-z0-9_-]+$/;
+export const PI_VALID_MCP_NAME = /^[A-Za-z0-9_-]+$/;
 const SELF_WRITE_SUPPRESS_MS = 1_500;
 const WATCH_DEBOUNCE_MS = 450;
 
@@ -490,8 +490,8 @@ function readExternalFromPaseoBots(filePath: string): DiscoveredExternalServer[]
   return out;
 }
 
-function buildPiEntry(server: ParsedMcpServer): Record<string, unknown> {
-  // Pi natively supports url, !cmd headers, oauth, auth.provider, and stdio.
+export function buildPiEntry(server: ParsedMcpServer): Record<string, unknown> {
+  // Pi natively supports url, !cmd headers, oauth, auth.provider, exposure, toolExposure, description, and stdio.
   const copy = { ...server.raw };
   delete copy.disabled;
   delete copy.enabled;
@@ -549,17 +549,39 @@ function buildCodexEntry(
   };
 }
 
-function buildOpenCodeEntry(
+const OPENCODE_DEFAULT_TIMEOUT_MS = 30_000;
+
+function resolveOpenCodeTimeoutMs(rawTimeout: unknown): number {
+  if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+    return OPENCODE_DEFAULT_TIMEOUT_MS;
+  }
+  // Pi's mcp.json specifies timeout in seconds (e.g. 60), whereas OpenCode expects milliseconds.
+  const ms = rawTimeout < 1_000 ? rawTimeout * 1_000 : rawTimeout;
+  return Math.max(5_000, Math.round(ms));
+}
+
+function hasAuthorizationHeader(headers?: Record<string, string>): boolean {
+  if (!headers) return false;
+  return Object.keys(headers).some((key) => key.toLowerCase() === "authorization");
+}
+
+export function buildOpenCodeEntry(
   server: ParsedMcpServer,
   configPath: string,
   bins: MaterializedBinaries | null,
 ): Record<string, unknown> | null {
+  // OpenCode v2 exposes native mcp.servers through Code Mode by default; honor explicit codemode: false overrides only.
+  const codemode = server.raw.codemode === false ? false : true;
+  const timeout = resolveOpenCodeTimeoutMs(server.raw.timeout);
+
   if (server.transport === "stdio") {
     if (!server.command) return null;
     return {
       type: "local",
       command: [server.command, ...(server.args ?? [])],
       ...(server.env ? { environment: server.env } : {}),
+      codemode,
+      timeout,
     };
   }
   if (!server.url) return null;
@@ -569,12 +591,17 @@ function buildOpenCodeEntry(
     return {
       type: "local",
       command: [bridge.command, ...bridge.args],
+      codemode,
+      timeout,
     };
   }
   return {
     type: "remote",
     url: server.url,
     ...(server.headers ? { headers: server.headers } : {}),
+    ...(hasAuthorizationHeader(server.headers) ? { oauth: false } : {}),
+    codemode,
+    timeout,
   };
 }
 

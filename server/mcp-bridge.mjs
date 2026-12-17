@@ -54,9 +54,11 @@ function readJsonSafe(filePath) {
 }
 
 function writeJsonAtomic(filePath, data) {
-  const tmp = `${filePath}.mcpsly-bridge.${process.pid}.tmp`;
+  // Follow symlinks so per-session shadow dirs still update the real credential file.
+  const target = fs.existsSync(filePath) ? fs.realpathSync(filePath) : filePath;
+  const tmp = `${target}.mcpsly-bridge.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+  fs.renameSync(tmp, target);
 }
 
 function loadServerConfig() {
@@ -352,10 +354,14 @@ async function forward(rawLine, attempt = 0) {
 
 let inFlight = 0;
 let stdinClosed = false;
+let exiting = false;
+let initPromise = null;
 
 function maybeExit() {
-  if (stdinClosed && inFlight === 0) {
-    process.exit(0);
+  if (stdinClosed && inFlight === 0 && !exiting) {
+    exiting = true;
+    // Drain stdout before exiting so >64KB JSON-RPC responses (e.g. tools/list) are never truncated.
+    process.stdout.end(() => process.exit(0));
   }
 }
 
@@ -364,7 +370,23 @@ rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
   inFlight += 1;
-  forward(trimmed)
+
+  let isInit = false;
+  try {
+    isInit = JSON.parse(trimmed)?.method === "initialize";
+  } catch {
+    // Let forward handle malformed lines.
+  }
+
+  const run = async () => {
+    // Wait for an in-flight initialize handshake so sessionId & protocolVersion are set before tools/list.
+    if (!isInit && initPromise) {
+      await initPromise.catch(() => undefined);
+    }
+    await forward(trimmed);
+  };
+
+  const task = run()
     .catch((err) => {
       try {
         const msg = JSON.parse(trimmed);
@@ -380,9 +402,16 @@ rl.on("line", (line) => {
       }
     })
     .finally(() => {
+      if (isInit && initPromise === task) {
+        initPromise = null;
+      }
       inFlight -= 1;
       maybeExit();
     });
+
+  if (isInit) {
+    initPromise = task;
+  }
 });
 
 rl.on("close", () => {
