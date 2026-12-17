@@ -578,10 +578,17 @@ function DraftMcpslyModal({
                       borderWidth: 1,
                       borderColor: colors.border,
                       backgroundColor: colors.surface1,
-                      opacity: pressed ? 0.85 : !server.enabled ? 0.72 : 1,
+                      opacity: pressed ? 0.85 : 1,
                     })}
                   >
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        gap: 2,
+                        opacity: !server.enabled ? 0.72 : 1,
+                      }}
+                    >
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                         <Text
                           numberOfLines={1}

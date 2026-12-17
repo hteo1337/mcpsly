@@ -562,11 +562,10 @@ function createMcpslyPopover(fallbackAgentId: string) {
                   onPress={() => toggleOne(server.name, !server.enabled)}
                   style={({ pressed }) => [
                     styles.row,
-                    !server.enabled ? styles.rowOff : null,
-                    { opacity: pressed ? 0.85 : !server.enabled ? 0.72 : 1 },
+                    { opacity: pressed ? 0.85 : 1 },
                   ]}
                 >
-                  <View style={styles.rowInfo}>
+                  <View style={[styles.rowInfo, !server.enabled ? styles.rowOff : null]}>
                     <View style={styles.rowTop}>
                       <Text numberOfLines={1} style={styles.serverName}>
                         {server.name}
