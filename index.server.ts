@@ -198,8 +198,15 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive") return;
 
     const caps = (request as CapabilitiesAwareRequest).capabilities;
-    // Pi advertises supportsMcpServers=false statically until startSessionWithMcp probes its extension.
-    if (caps?.mcpServers === false && request.provider !== "pi") return;
+    // Pi advertises supportsMcpServers=false statically until startSessionWithMcp probes its extension;
+    // Antigravitly (Gemini) loads per-session MCPs via MCPSLY_GEMINI_MCP_CONFIG.
+    if (
+      caps?.mcpServers === false &&
+      request.provider !== "pi" &&
+      request.provider !== "antigravitly"
+    ) {
+      return;
+    }
     if (SKIPPED_PROVIDERS.has(request.provider)) return;
 
     const runtime = await readRuntimeSettings();

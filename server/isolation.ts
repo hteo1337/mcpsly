@@ -16,7 +16,12 @@ import path from "node:path";
 import type { PluginLaunchWrap, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import type { ParsedMcpServer } from "./config";
 import { ensureRuntimeBinaries, mcpslyDataDir } from "./runtime-bin";
-import { buildOpenCodeEntry, buildPiEntry, PI_VALID_MCP_NAME } from "./sync";
+import {
+  buildAntigravitlyEntry,
+  buildOpenCodeEntry,
+  buildPiEntry,
+  PI_VALID_MCP_NAME,
+} from "./sync";
 import { stripAllCodexMcpSections } from "./toml";
 
 export interface SessionIsolationPatch {
@@ -370,10 +375,62 @@ function prepareAntigravityShadow(request: PluginSessionOpenRequest): SessionIso
   };
 }
 
+function prepareAntigravitlySession(input: SessionIsolationInput): SessionIsolationPatch {
+  const { request, enabledPlatforms, allServers, enabledServers, configPath } = input;
+  const sessionDir = sessionRoot(request.agentId, "antigravitly");
+  const sessionMcpPath = path.join(sessionDir, "mcp.json");
+  const bins = ensureRuntimeBinaries();
+
+  const managedNames = new Set(allServers.map((s) => s.name));
+  const nextServers: Record<string, unknown> = {};
+
+  if (!enabledPlatforms.has("antigravitly")) {
+    const globalPath = path.join(
+      process.env.PASEO_HOME?.trim() || path.join(homedir(), ".paseo"),
+      "plugin-data",
+      "antigravitly",
+      "mcp.json",
+    );
+    if (existsSync(globalPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(globalPath, "utf8")) as unknown;
+        if (isPlainObject(parsed) && isPlainObject(parsed.mcpServers)) {
+          for (const [name, cfg] of Object.entries(parsed.mcpServers)) {
+            if (!managedNames.has(name)) {
+              nextServers[name] = cfg;
+            }
+          }
+        }
+      } catch {
+        // Keep clean per-session file.
+      }
+    }
+  }
+
+  const delivered = new Set<string>();
+  for (const entry of enabledServers) {
+    const rendered = buildAntigravitlyEntry(entry, configPath, bins);
+    if (!rendered) continue;
+    nextServers[entry.name] = rendered;
+    delivered.add(entry.name);
+  }
+
+  writeFileIfChanged(
+    sessionMcpPath,
+    `${JSON.stringify({ mcpServers: nextServers }, null, 2)}\n`,
+    0o600,
+  );
+
+  return {
+    env: { MCPSLY_GEMINI_MCP_CONFIG: sessionMcpPath },
+    nativeDeliveredServers: delivered,
+  };
+}
+
 /**
  * Isolates a Paseo agent session from global CLI MCP config files and delivers native
  * per-session MCP config for harnesses whose native loader preserves Code Mode / exposure
- * metadata (OpenCode, Pi), while keeping standalone terminal CLI configs untouched.
+ * metadata (OpenCode, Pi, Gemini/Antigravitly), while keeping standalone terminal CLI configs untouched.
  */
 export function prepareSessionIsolation(input: SessionIsolationInput): SessionIsolationPatch {
   const { request, enabledPlatforms } = input;
@@ -383,6 +440,8 @@ export function prepareSessionIsolation(input: SessionIsolationInput): SessionIs
         return preparePiSession(input);
       case "opencode":
         return prepareOpenCodeSession(input);
+      case "antigravitly":
+        return prepareAntigravitlySession(input);
       case "codex":
         return enabledPlatforms.has("codex") ? prepareCodexShadow(request) : {};
       case "claude":

@@ -6,7 +6,7 @@ One shared MCP server catalog to add, toggle, sync, and delete MCPs everywhere â
 
 ## Features
 
-- **Single source of truth everywhere:** Reads `~/.agents/mcps/mcp.json` (configurable in Settings or via `MCPSLY_CONFIG`) and delivers enabled MCP servers to Antigravity, Pi, OpenCode, Codex, Claude Code, GitHub Copilot, OMP, ACP providers, subagents, Paseo Bots, and standalone terminal CLIs.
+- **Single source of truth everywhere:** Reads `~/.agents/mcps/mcp.json` (configurable in Settings or via `MCPSLY_CONFIG`) and delivers enabled MCP servers to Antigravity, Gemini (`antigravitly`), Pi, OpenCode, Codex, Claude Code, GitHub Copilot, OMP, ACP providers, subagents, Paseo Bots, and standalone terminal CLIs.
 - **Bidirectional CLI & Bot synchronization:** Keeps `~/.pi/agent/mcp.json`, `~/.config/opencode/opencode.json` (v2 `mcp.servers`), `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml` (`# mcpsly:start ... # mcpsly:end`), and `~/.claude.json` in sync with your General Settings defaults. Adding an MCP to any supported CLI or Paseo Bot automatically imports it into `mcp.json` and syncs it everywhere.
 - **Paseo per-session isolation & native Code Mode:** OpenCode and Pi sessions receive per-session native config directories (`OPENCODE_CONFIG_DIR/opencode.json` with native Code Mode `codemode: true` and `PI_CODING_AGENT_DIR/mcp.json` preserving `exposure`, `toolExposure`, `description`, and live OAuth/provider auth), avoiding eager tool schema bloat while keeping standalone CLI configs untouched. Codex and Claude Code use per-session stripped shadow directories (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), and Antigravity uses `--gemini-dir` isolation â€” all cleaned up automatically on archive.
 - **In-session & pre-send `MCPsly` composer pill (session-only):** Toggle any MCP server on or off right above the composer for **this session only** â€” before sending the first message in a new conversation (right beside **Import session** and on the New Workspace screen) as well as in any active session, with batch-debounced live reload when idle and automatic apply after busy turns.
@@ -29,6 +29,7 @@ One shared MCP server catalog to add, toggle, sync, and delete MCPs everywhere â
 | Platform | Paseo Session Delivery | Standalone CLI Sync | Bidirectional Import | Per-Session Isolation |
 | --- | --- | --- | --- | --- |
 | **Antigravity (`agy`)** | ACP `mcpServers` | `~/.gemini/config/mcp_config.json` | Yes | `--gemini-dir` shadow |
+| **Gemini (`antigravitly`)** | Per-session `MCPSLY_GEMINI_MCP_CONFIG` (`mcp.json` + auth bridge) | `$PASEO_HOME/plugin-data/antigravitly/mcp.json` | Yes | Per-session `antigravitly/mcp.json` |
 | **Pi (`pi`)** | Native per-session `mcp.json` (`codemode` / `exposure` preserved) | `~/.pi/agent/mcp.json` | Yes | Per-session `PI_CODING_AGENT_DIR` |
 | **OpenCode (`opencode`)** | Native per-session `opencode.json` (`codemode: true`) | `~/.config/opencode/opencode.json` (`mcp.servers`) | Yes | Per-session `OPENCODE_CONFIG_DIR` + dedicated wrap |
 | **Codex (`codex`)** | Per-session `mcp_servers` (native deferred) | `~/.codex/config.toml` (`# mcpsly:start..end`) | Yes | Per-session `CODEX_HOME` shadow |

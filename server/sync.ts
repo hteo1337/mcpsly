@@ -82,6 +82,10 @@ function geminiConfigFile(): string {
   return path.join(homedir(), ".gemini", "config", "mcp_config.json");
 }
 
+function antigravitlyMcpConfigFile(): string {
+  return path.join(paseoHomeDir(), "plugin-data", "antigravitly", "mcp.json");
+}
+
 function paseoAssistantsFile(): string {
   return path.join(paseoHomeDir(), "plugin-data", "personal-assistants", "assistants.json");
 }
@@ -152,6 +156,12 @@ function detectPlatformInstalled(id: SyncPlatformId): boolean {
       return Boolean(resolveExecutableOnHost("pi")) || existsSync(piAgentDir());
     case "antigravity":
       return Boolean(resolveExecutableOnHost("agy")) || existsSync(path.join(home, ".gemini"));
+    case "antigravitly":
+      return (
+        existsSync(path.join(paseoHomeDir(), "plugin-data", "antigravitly")) ||
+        existsSync(path.join(paseoHomeDir(), "plugins", "antigravitly")) ||
+        Boolean(resolveExecutableOnHost("gem"))
+      );
     case "codex":
       return Boolean(resolveExecutableOnHost("codex")) || existsSync(codexHomeDir());
     case "opencode":
@@ -181,6 +191,12 @@ function platformMeta(id: SyncPlatformId): {
       return { label: "Pi CLI", configPath: path.join(piAgentDir(), "mcp.json"), mode: "bidirectional" };
     case "antigravity":
       return { label: "Antigravity CLI", configPath: geminiConfigFile(), mode: "bidirectional" };
+    case "antigravitly":
+      return {
+        label: "Gemini (Antigravitly)",
+        configPath: antigravitlyMcpConfigFile(),
+        mode: "bidirectional",
+      };
     case "codex":
       return { label: "Codex CLI", configPath: path.join(codexHomeDir(), "config.toml"), mode: "bidirectional" };
     case "opencode":
@@ -636,6 +652,19 @@ function buildClaudeEntry(
   };
 }
 
+export function buildAntigravitlyEntry(
+  server: ParsedMcpServer,
+  configPath: string,
+  bins: MaterializedBinaries | null,
+): Record<string, unknown> | null {
+  const base = buildClaudeEntry(server, configPath, bins);
+  if (!base) return null;
+  return {
+    ...base,
+    ...(server.description ? { description: server.description } : {}),
+  };
+}
+
 export class McpslySyncManager {
   private selfWriteUntil = new Map<string, number>();
   private watchers: FSWatcher[] = [];
@@ -744,6 +773,9 @@ export class McpslySyncManager {
             break;
           case "antigravity":
             discovered = readExternalFromAntigravity(meta.configPath);
+            break;
+          case "antigravitly":
+            discovered = readExternalFromClaude(meta.configPath);
             break;
           case "codex":
             discovered = readExternalFromCodex(meta.configPath);
@@ -906,7 +938,7 @@ export class McpslySyncManager {
   ): void {
     if (!existsSync(filePath)) return;
     try {
-      if (id === "pi" || id === "antigravity" || id === "claude") {
+      if (id === "pi" || id === "antigravity" || id === "antigravitly" || id === "claude") {
         const doc = readJsonSafe<Record<string, unknown>>(filePath);
         if (!doc || typeof doc !== "object") return;
         const map = doc.mcpServers;
@@ -1023,6 +1055,34 @@ export class McpslySyncManager {
       for (const srv of enabledServers) {
         if (!PI_VALID_MCP_NAME.test(srv.name)) continue;
         currentMap[srv.name] = buildPiEntry(srv);
+        exported.push(srv.name);
+      }
+      const nextDoc = { ...existing, mcpServers: currentMap };
+      this.writeAtomicIfChanged(filePath, `${JSON.stringify(nextDoc, null, 2)}\n`, 0o600);
+      return exported;
+    }
+
+    if (id === "antigravitly") {
+      const existing = readJsonSafe<Record<string, unknown>>(filePath) ?? {};
+      const currentMap =
+        existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)
+          ? { ...(existing.mcpServers as Record<string, unknown>) }
+          : {};
+      for (const key of Object.keys(currentMap)) {
+        const entry = currentMap[key] as Record<string, unknown> | undefined;
+        if (
+          allCanonicalNames.has(key) ||
+          previouslyExported.has(key) ||
+          isMcpslyBridgeInvocation(entry?.command, entry?.args)
+        ) {
+          delete currentMap[key];
+        }
+      }
+      const exported: string[] = [];
+      for (const srv of enabledServers) {
+        const rendered = buildAntigravitlyEntry(srv, canonicalPath, bins);
+        if (!rendered) continue;
+        currentMap[srv.name] = rendered;
         exported.push(srv.name);
       }
       const nextDoc = { ...existing, mcpServers: currentMap };
