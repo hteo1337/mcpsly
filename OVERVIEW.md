@@ -1,6 +1,6 @@
 MCPsly gives every Paseo agent, subagent, Bot, and standalone terminal CLI one shared MCP server catalog — letting you add brand-new HTTP, SSE, or STDIO servers, toggle them per session, sync bidirectionally across platforms, and permanently delete MCPs everywhere with confirmation right from Paseo's top-left sidebar or Settings.
 
-Maintain your MCP servers once in `~/.agents/mcps/mcp.json` (or add a server from any CLI or Paseo Bot) and keep Antigravity, Pi, OpenCode, Codex, Claude Code, Copilot, ACP providers, and Paseo Bots synchronized automatically.
+Maintain your MCP servers once in `~/.agents/mcps/mcp.json` (or add a server from any CLI or Paseo Bot) and keep Antigravity, Gemini (`antigravitly`), Pi, OpenCode, Codex, Claude Code, Copilot, ACP providers, and Paseo Bots synchronized automatically.
 
 ## Per-session switches and general defaults
 
@@ -21,6 +21,7 @@ When **Bidirectional sync across terminal CLIs & Bots** is enabled in **Settings
   - **Pi CLI** (`~/.pi/agent/mcp.json`) — native HTTP, `!` command headers, OAuth, provider tokens, and stdio.
   - **OpenCode** (`~/.config/opencode/opencode.json` under `mcp.servers`) — native remote/local servers plus automatic auth bridging for OAuth/`!` headers.
   - **Antigravity CLI** (`~/.gemini/config/mcp_config.json`) — native HTTP/stdio plus automatic auth bridging.
+  - **Gemini (Antigravitly)** (`$PASEO_HOME/plugin-data/antigravitly/mcp.json`) — native HTTP/stdio plus automatic auth bridging and per-session isolation via `MCPSLY_GEMINI_MCP_CONFIG`.
   - **Codex CLI** (`~/.codex/config.toml`) — clean `# mcpsly:start ... # mcpsly:end` block preserving every other TOML section verbatim.
   - **Claude Code CLI** (`~/.claude.json` root `mcpServers`) — preserves all other keys in `~/.claude.json`.
 - **Add once, sync everywhere:** Use **+ Add MCP** in MCPsly Settings to add a brand-new HTTP, SSE, or STDIO server right inside Paseo and propagate it to every enabled platform immediately. File watchers also detect any new MCP server added via `pi`, `opencode mcp add --global`, `agy mcp add`, `codex mcp add`, `claude mcp add`, or a Paseo Bot's private MCP settings (`personal-assistants`), merge it into `~/.agents/mcps/mcp.json`, and propagate it everywhere automatically.
